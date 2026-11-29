@@ -23,11 +23,16 @@ export interface SettlementBatchEntry {
     isFinalized: boolean;
 }
 
+export type BatchHeadTag = "latest" | "finalized";
+
 /**
- * Reads a batch entry from Settlement, for example
- * `(domainId, batchId) => zenon.embedded.settlement.getBatch(domainId, batchId)`.
+ * Reads a batch entry from Settlement. The optional head lookup must read
+ * the current named batch ID from Settlement on each call. Return null
+ * when Settlement has no head for the tag.
  */
-export type BatchSource = (domainId: number, batchId: number) => Promise<SettlementBatchEntry | null>;
+export type BatchSource = ((domainId: number, batchId: number) => Promise<SettlementBatchEntry | null>) & {
+    head?: (domainId: number, tag: BatchHeadTag) => Promise<number | null>;
+};
 
 /** The fields of an L1 account block the receipt check reads. `AccountBlock` from znn-typescript-sdk satisfies it. */
 export interface SendBlock {
@@ -49,7 +54,7 @@ export type SendSource = (hash: Hash) => Promise<SendBlock | null>;
 export interface VerificationReport {
     /** Proofs verified against `postStateRoot`. */
     proofs: number;
-    /** `postStateRoot` equals the root Settlement records for the batch. */
+    /** The root matches Settlement's batch entry and any named head was checked against Settlement. */
     rootChecked: boolean;
     /** Each returned path equals the path the runtime derives, and the result matches the proven values. */
     pathsChecked: boolean;
@@ -89,6 +94,12 @@ export function verifyProofs(method: string, root: Hex, list: PathProof[]): Prov
     const rootHash = parseHash(method, "state root", root);
     return proofs.map((p, i) => {
         const where = `proof ${show(i)} (${show(p.path)})`;
+        if (typeof p.present !== "boolean") {
+            throw new GatewayVerificationError(method, "proof structure", `${where}: present is not a boolean`);
+        }
+        if (!p.present && p.value !== null) {
+            throw new GatewayVerificationError(method, "proof structure", `${where}: an absent proof carries a value`);
+        }
         try {
             const path = parseHash(method, where, p.path);
             const proof = fromHex(p.proof);
@@ -118,63 +129,103 @@ function parseHash(method: string, what: string, hex: string): Hash {
     }
 }
 
-/** Remembers the Settlement entry of each batch. A batch entry never changes once accepted, but its `isFinalized` flag can, so it is read again until it is true. */
+/** Binds the response to the caller's selection independently of proof and root verification. */
+export function checkBatchSelection(method: string, result: Pick<Batch, "domainId" | "batchId">, domainId: number, tag?: Tag): void {
+    if (!Number.isSafeInteger(result.domainId) || result.domainId < 0) {
+        throw new GatewayVerificationError(method, "result structure", "domainId must be a non-negative safe integer");
+    }
+    if (result.domainId !== domainId) {
+        throw new GatewayVerificationError(method, "domain id", "the batch is for a different domain");
+    }
+    if (!Number.isSafeInteger(result.batchId) || result.batchId < 0) {
+        throw new GatewayVerificationError(method, "batch id", "batchId must be a non-negative safe integer");
+    }
+    if (tag !== undefined && typeof tag !== "string" && result.batchId !== Number(tag)) {
+        throw new GatewayVerificationError(method, "batch id", "the batch does not match the requested id");
+    }
+}
+
+function headTag(tag: Tag | undefined): BatchHeadTag | undefined {
+    const value = tag ?? "latest";
+    return value === "latest" || value === "finalized" ? value : undefined;
+}
+
+const MAX_FINALIZED_BATCH_ENTRIES = 256;
+
+/** A bounded least-recently-used cache of finalized Settlement entries for indexed reads. */
 export class BatchRootCache {
     private readonly entries = new Map<string, SettlementBatchEntry>();
 
     constructor(private readonly source: BatchSource) {}
 
-    async entry(method: string, domainId: number, batchId: number): Promise<SettlementBatchEntry> {
+    async entry(method: string, domainId: number, batchId: number, fresh = false): Promise<SettlementBatchEntry> {
         const key = `${domainId}:${batchId}`;
         const cached = this.entries.get(key);
-        if (cached?.isFinalized) return cached;
+        if (cached && !fresh) {
+            this.entries.delete(key);
+            this.entries.set(key, cached);
+            return cached;
+        }
+
+        this.entries.delete(key);
         const entry = await this.source(domainId, batchId);
         if (!entry) {
             throw new GatewayVerificationError(method, "batch root", `Settlement has no batch ${show(batchId)} for domain ${show(domainId)}`);
         }
-        this.entries.set(key, entry);
+        if (entry.isFinalized === true) {
+            this.entries.delete(key);
+            this.entries.set(key, entry);
+            if (this.entries.size > MAX_FINALIZED_BATCH_ENTRIES) {
+                const oldest = this.entries.keys().next();
+                if (!oldest.done) this.entries.delete(oldest.value);
+            }
+        }
         return entry;
+    }
+
+    async checkTag(method: string, entry: SettlementBatchEntry, domainId: number, batchId: number, tag: BatchHeadTag | undefined): Promise<boolean> {
+        if (!tag) return true;
+        if (tag === "finalized" && entry.isFinalized !== true) {
+            throw new GatewayVerificationError(method, "finality", `Settlement does not report batch ${show(batchId)} as finalized`);
+        }
+        if (!this.source.head) return false;
+        if (await this.source.head(domainId, tag) !== batchId) {
+            throw new GatewayVerificationError(method, "batch freshness", `batch ${show(batchId)} is not Settlement's ${tag} head`);
+        }
+        return true;
     }
 }
 
 const same = (a: Hash, hex: unknown) => typeof hex === "string" && toHex(a.getBytes()) === hex.toLowerCase();
 
-/**
- * Checks a state root against the Settlement batch entry. Skips a
- * result the gateway did not mark verified, such as one read at
- * `pending`, and reports that as unchecked.
- */
+/** Checks a verified state root against Settlement and checks freshness for a named head. */
 export async function checkRoot(
     method: string,
     cache: BatchRootCache | null,
     result: { domainId: number; batchId: number; verified: boolean; postStateRoot: Hex },
     tag: Tag | undefined
 ): Promise<boolean> {
-    if (!cache || !result.verified) return false;
-    const entry = await cache.entry(method, result.domainId, result.batchId);
+    if (!cache || result.verified !== true) return false;
+    const head = headTag(tag);
+    const entry = await cache.entry(method, result.domainId, result.batchId, head !== undefined);
     if (!same(entry.postStateRoot, result.postStateRoot)) {
         throw new GatewayVerificationError(method, "batch root", `postStateRoot differs from Settlement's for batch ${show(result.batchId)}`);
     }
-    if (tag === "finalized" && !entry.isFinalized) {
-        throw new GatewayVerificationError(method, "finality", `Settlement does not report batch ${show(result.batchId)} as finalized`);
-    }
-    return true;
+    return cache.checkTag(method, entry, result.domainId, result.batchId, head);
 }
 
-/** Checks every commitment field of a `getBatch` result against Settlement's entry. */
+/** Checks every commitment field of a getBatch result against Settlement, including named head freshness. */
 export async function checkBatch(method: string, cache: BatchRootCache | null, batch: Batch, tag: Tag | undefined): Promise<boolean> {
-    if (!cache || !batch.verified) return false;
-    const entry = await cache.entry(method, batch.domainId, batch.batchId);
+    if (!cache || batch.verified !== true) return false;
+    const head = headTag(tag);
+    const entry = await cache.entry(method, batch.domainId, batch.batchId, head !== undefined);
     const fields = ["preStateRoot", "postStateRoot", "inputRoot", "receiptRoot", "eventRoot", "outboxRoot", "daHash"] as const;
     for (const field of fields) {
         if (!same(entry[field], batch[field])) {
             throw new GatewayVerificationError(method, "batch commitment", `${field} differs from Settlement's for batch ${show(batch.batchId)}`);
         }
     }
-    if (tag === "finalized" && !entry.isFinalized) {
-        throw new GatewayVerificationError(method, "finality", `Settlement does not report batch ${show(batch.batchId)} as finalized`);
-    }
-    return true;
+    return cache.checkTag(method, entry, batch.domainId, batch.batchId, head);
 }
 
 const RECEIPT_METHOD = "zeno_getReceipt";

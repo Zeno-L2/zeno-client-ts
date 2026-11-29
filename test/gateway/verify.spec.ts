@@ -55,7 +55,10 @@ const entryOf = (batch: Json, finalized = false): SettlementBatchEntry => ({
 });
 
 const batches: Record<number, Json> = { 0: result("getBatch by id"), 3: result("getBatch latest") };
-const settlement: BatchSource = async (_domain, id) => (batches[id] ? entryOf(batches[id]) : null);
+const settlement: BatchSource = Object.assign(
+    async (_domain: number, id: number) => (batches[id] ? entryOf(batches[id]) : null),
+    { head: async () => batches[3].batchId as number },
+);
 
 const contractParams = call("read contract").params as [number, string, Record<string, unknown>];
 const [DOMAIN, VIEW, PARAMS] = contractParams;
@@ -970,24 +973,23 @@ describe("error messages that quote hostile input", () => {
             bounded(error);
         }));
 
-    it("escapes and caps a batch id that Settlement does not know", () =>
+    it("rejects an invalid batch id without a matching Settlement entry", () =>
         withClient([tampered("read contract", (r) => { r.batchId = HOSTILE; })], async (client) => {
             const error = await rejection(client.read(DOMAIN, VIEW, PARAMS));
-            expect(error.check).to.equal("batch root");
+            expect(error.check).to.equal("batch id");
             bounded(error);
         }));
 
-    it("escapes and caps a batch id that differs from Settlement's", () => {
+    it("rejects an invalid batch id before checking the Settlement root", () => {
         const source: BatchSource = async () => ({ ...entryOf(batches[0]), postStateRoot: Hash.parse(flipHex(batches[0].postStateRoot, 0)) });
         return withClient([tampered("read contract", (r) => { r.batchId = HOSTILE; })], async (client) => {
             const error = await rejection(client.read(DOMAIN, VIEW, PARAMS));
-            expect(error.check).to.equal("batch root");
-            expect(error.message).to.include("differs from Settlement's");
+            expect(error.check).to.equal("batch id");
             bounded(error);
         }, source);
     });
 
-    it("escapes and caps a batch id that Settlement does not report as finalized in a read", () => {
+    it("rejects an invalid batch id before checking read finality", () => {
         const source = call("read contract");
         const finalized: RecordedCall = {
             ...tampered("read contract", (r) => { r.batchId = HOSTILE; }),
@@ -995,12 +997,12 @@ describe("error messages that quote hostile input", () => {
         };
         return withClient([finalized], async (client) => {
             const error = await rejection(client.read(DOMAIN, VIEW, PARAMS, "finalized"));
-            expect(error.check).to.equal("finality");
+            expect(error.check).to.equal("batch id");
             bounded(error);
         }, async () => ({ ...entryOf(batches[0]), postStateRoot: Hash.parse(result("read contract").postStateRoot) }));
     });
 
-    it("escapes and caps a batch id that Settlement does not report as finalized in a getBatch", () => {
+    it("rejects an invalid batch id before checking batch finality", () => {
         const source = call("getBatch latest");
         const finalized: RecordedCall = {
             ...tampered("getBatch latest", (r) => { r.batchId = HOSTILE; }),
@@ -1008,7 +1010,7 @@ describe("error messages that quote hostile input", () => {
         };
         return withClient([finalized], async (client) => {
             const error = await rejection(client.getBatch(1, "finalized"));
-            expect(error.check).to.equal("finality");
+            expect(error.check).to.equal("batch id");
             bounded(error);
         }, async () => entryOf(batches[3]));
     });

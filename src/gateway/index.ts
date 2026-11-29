@@ -20,4 +20,4 @@ export type * from "./types.js";
 export { ContractsProfile, CONTRACTS_PROFILE, contractsProfile } from "./contracts.js";
 export type { ContractFeatures, ContractView, StorageView, DeployedContract, DeployerView, ModuleView } from "./contracts.js";
 export { verifyProofs } from "./verify.js";
-export type { BatchSource, SendBlock, SendSource, SettlementBatchEntry, VerificationReport, Verified, ProvenLeaf } from "./verify.js";
+export type { BatchHeadTag, BatchSource, SendBlock, SendSource, SettlementBatchEntry, VerificationReport, Verified, ProvenLeaf } from "./verify.js";
