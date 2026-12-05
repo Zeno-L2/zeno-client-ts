@@ -195,7 +195,9 @@ export class GatewayClient {
     }
 
     async getStateAt(domainId: number, path: Hex, tag?: Tag): Promise<StateResult & { state: StateValue }> {
-        const result = requireRecord<StateResult>("zeno_getStateAt", await this.call("zeno_getStateAt", withTag([domainId, path], tag)));
+        const method = "zeno_getStateAt";
+        const result = requireRecord<StateResult>(method, await this.call(method, withTag([domainId, path], tag)));
+        checkBatchSelection(method, result, domainId, tag);
         return { ...result, state: stateValue(result.present, result.value) };
     }
 

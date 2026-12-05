@@ -61,6 +61,22 @@ describe("gateway verification boundaries", () => {
         expect((await client.getBatch(domainId)).check.rootChecked).to.equal(false);
     });
 
+    it("checks named head freshness against the current Settlement selector", async () => {
+        const cache = new BatchRootCache(Object.assign(async () => entry, {
+            head: async () => 2,
+        }));
+        for (const tag of ["latest", "finalized"] as const) {
+            expect(await cache.checkTag("check", entry, domainId, 2, tag)).to.equal(true);
+            expect(await rejectedCheck(cache.checkTag("check", entry, domainId, 1, tag))).to.equal("batch freshness");
+        }
+    });
+
+    it("returns a state value for the requested domain and indexed batch", async () => {
+        const client = fake({ domainId, batchId, verified: true, postStateRoot: root, path: root, present: false, value: null });
+        const result = await client.getStateAt(domainId, root, batchId);
+        expect(result.state).to.deep.equal({ present: false });
+    });
+
     it("requires a domain in a gateway result even when Settlement is absent", async () => {
         const client = fake({ batchId, verified: false });
         expect(await rejectedCheck(client.getBatch(domainId, batchId))).to.equal("result structure");

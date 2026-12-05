@@ -22,6 +22,10 @@ Each package's `prepare` script builds its `dist/` during the install.
 
 In this repository, `npm install` installs the development dependency `znn-typescript-sdk` from the `digitalSloth/znn-typescript-sdk` commit that `package.json` pins.
 
+## Settlement verification
+
+Configure a `BatchSource` from a trusted Settlement node to check indexed batch commitments. Supply `BatchSource.head(domainId, tag)` to verify the current `latest` and `finalized` selectors, including the default `latest` selector. Each named read checks the head returned by Settlement and the roots for that batch. An indexed-only source reports `rootChecked: false` for named reads.
+
 ## Commands
 
 ```bash
