@@ -1,3 +1,4 @@
+import { sha3_256 } from "@noble/hashes/sha3";
 import type { Client } from "znn-typescript-sdk";
 import { hexToBytes } from "../bytes.js";
 import { ZenoCodecError } from "../codec.js";
@@ -7,7 +8,7 @@ import { ContractsProfile, contractsProfile } from "./contracts.js";
 import { GatewayVerificationError, mapGatewayError } from "./errors.js";
 import { DEFAULT_MAX_RESPONSE_SIZE, DEFAULT_TIMEOUT_MS, HttpClient } from "./http.js";
 import { GatewaySocket } from "./ws.js";
-import { BatchRootCache, checkBatch, checkReceipt, checkRoot, requireProofs, requireRecord, verifyProofs } from "./verify.js";
+import { BatchRootCache, checkBatch, checkBatchSelection, checkReceipt, checkRoot, requireProofs, requireRecord, toHex, verifyProofs } from "./verify.js";
 import type { BatchSource, SendSource, Verified, VerificationReport } from "./verify.js";
 import type {
     Batch,
@@ -45,8 +46,10 @@ export interface GatewayClientOptions {
     /**
      * Reads batch entries from Settlement. With it, results the gateway
      * marks verified are checked against the roots Settlement records.
-     * Without it, proofs are still checked against the root the response
-     * names, and `rootChecked` stays false.
+     * For the default latest tag and for finalized, rootChecked requires
+     * the source's head callback to confirm the current Settlement head.
+     * Without a batch source, proofs are checked against the response root
+     * and rootChecked stays false.
      */
     batches?: BatchSource;
     /** Reads L1 send blocks for `verifyReceipt`, from the node `batches` reads. */
@@ -162,8 +165,10 @@ export class GatewayClient {
 
     /** Checks the batch's commitments against Settlement when a batch source is set. */
     async getBatch(domainId: number, tag?: Tag): Promise<Batch & { check: { rootChecked: boolean } }> {
-        const batch = requireRecord<Batch>("zeno_getBatch", await this.call("zeno_getBatch", withTag([domainId], tag)));
-        return { ...batch, check: { rootChecked: await checkBatch("zeno_getBatch", this.roots, batch, tag) } };
+        const method = "zeno_getBatch";
+        const batch = requireRecord<Batch>(method, await this.call(method, withTag([domainId], tag)));
+        checkBatchSelection(method, batch, domainId, tag);
+        return { ...batch, check: { rootChecked: await checkBatch(method, this.roots, batch, tag) } };
     }
 
     getReceipt(sendHash: Hex): Promise<ReceiptResult> {
@@ -190,7 +195,9 @@ export class GatewayClient {
     }
 
     async getStateAt(domainId: number, path: Hex, tag?: Tag): Promise<StateResult & { state: StateValue }> {
-        const result = requireRecord<StateResult>("zeno_getStateAt", await this.call("zeno_getStateAt", withTag([domainId, path], tag)));
+        const method = "zeno_getStateAt";
+        const result = requireRecord<StateResult>(method, await this.call(method, withTag([domainId, path], tag)));
+        checkBatchSelection(method, result, domainId, tag);
         return { ...result, state: stateValue(result.present, result.value) };
     }
 
@@ -199,6 +206,7 @@ export class GatewayClient {
         const method = "zeno_getProof";
         const result = requireRecord<ProofResult>(method, await this.call(method, withTag([domainId, paths], tag)));
         requireProofs(method, result.proofs);
+        checkBatchSelection(method, result, domainId, tag);
         if (result.proofs.length !== paths.length || result.proofs.some((p, i) => p.path !== paths[i].toLowerCase())) {
             throw new GatewayVerificationError(method, "paths", "the proofs are not for the requested paths, in order");
         }
@@ -223,8 +231,18 @@ export class GatewayClient {
         return this.call("zeno_getOutboxProof", [outboxId]);
     }
 
-    getBundle(daHash: Hex): Promise<BundleResult> {
-        return this.call("zeno_getBundle", [daHash]);
+    async getBundle(daHash: Hex): Promise<BundleResult> {
+        const method = "zeno_getBundle";
+        const result = requireRecord<BundleResult>(method, await this.call(method, [daHash]));
+        const expected = daHash.toLowerCase();
+        if (typeof result.daHash !== "string" || result.daHash.toLowerCase() !== expected) {
+            throw new GatewayVerificationError(method, "bundle hash", "the response names a different DA hash");
+        }
+        const bytes = hexToBytes(result.bundle, "bundle", (detail) => new GatewayVerificationError(method, "bundle structure", detail));
+        if (toHex(sha3_256(bytes)) !== expected) {
+            throw new GatewayVerificationError(method, "bundle hash", "the bundle bytes do not match the requested DA hash");
+        }
+        return result;
     }
 
     getReceiptSidecar(daHash: Hex): Promise<SidecarResult> {
@@ -238,6 +256,7 @@ export class GatewayClient {
         if (params !== undefined || tag !== undefined) args.push(params ?? {});
         if (tag !== undefined) args.push(encodeTag(tag));
         const result = requireRecord<ReadResult<T>>(method, await this.call(method, args));
+        checkBatchSelection(method, result, domainId, tag);
 
         const leaves = verifyProofs(method, result.postStateRoot, result.proofs);
         const rootChecked = await checkRoot(method, this.roots, result, tag);
