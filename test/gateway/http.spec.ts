@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect } from "chai";
-import { GatewayClient, ResponseSizeError } from "../../src/index.js";
+import { GatewayClient, GatewayProtocolError, GatewayVerificationError, ResponseSizeError } from "../../src/index.js";
 import { HttpClient } from "../../src/gateway/http.js";
 
 const LIMIT = 10_000;
@@ -54,7 +54,7 @@ describe("the gateway HTTP response size limit", () => {
             error = e;
         }
         expect(error).to.be.instanceOf(ResponseSizeError);
-        expect((error as ResponseSizeError).check).to.equal("response size");
+        expect((error as ResponseSizeError).limit).to.equal(LIMIT);
         expect(stream.cancelled).to.equal(true);
         expect(stream.aborted).to.equal(true);
         expect(stream.pulled).to.be.at.most(LIMIT + CHUNK);
@@ -216,13 +216,59 @@ describe("the gateway HTTP transport against a hostile server", function () {
         const client = await GatewayClient.connect(server.url);
         try {
             const long = await fail(client.getHead(1));
-            expect(long!.message.length).to.be.below(200);
+            expect(long!.message.length).to.be.at.most(512);
             const object = await fail(client.getHead(1));
             expect(object).to.be.instanceOf(Error);
             expect(object).to.not.be.instanceOf(TypeError);
         } finally {
             await server.close();
         }
+    });
+});
+
+describe("the gateway HTTP reply binding", () => {
+    const fail = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error as Error);
+    const replying = (body: string) => new HttpClient("http://gateway", LIMIT, async () => new Response(body));
+
+    it("refuses a reply with another id or jsonrpc", async () => {
+        for (const body of [
+            '{"jsonrpc":"2.0","id":2,"result":1}',
+            '{"jsonrpc":"2.0","id":"1","result":1}',
+            '{"jsonrpc":"2.0","result":1}',
+            '{"jsonrpc":"1.0","id":1,"result":1}',
+        ]) {
+            expect(await fail(replying(body).sendRequest("zeno_getHead", [1])), body).to.be.instanceOf(GatewayProtocolError);
+        }
+    });
+
+    it("reports a non-JSON body as a protocol error", async () => {
+        expect(await fail(replying("not json").sendRequest("zeno_getHead", [1]))).to.be.instanceOf(GatewayProtocolError);
+    });
+
+    it("reports an oversized body as a protocol error", async () => {
+        const stream = streaming(1_000_000);
+        const error = await fail(new HttpClient("http://gateway", LIMIT, stream.fetch).sendRequest("zeno_getHead", [1]));
+        expect(error).to.be.instanceOf(ResponseSizeError);
+        expect(error).to.be.instanceOf(GatewayProtocolError);
+        expect(error).to.not.be.instanceOf(GatewayVerificationError);
+        expect((error as ResponseSizeError).limit).to.equal(LIMIT);
+    });
+
+    it("refuses a maxResponseSize that is not a safe integer of at least 1", () => {
+        for (const bad of [Infinity, NaN, 1.5, 2 ** 53, 0, -1]) {
+            expect(() => new HttpClient("http://gateway", bad), String(bad)).to.throw(RangeError);
+        }
+        for (const good of [1, Number.MAX_SAFE_INTEGER]) {
+            expect(() => new HttpClient("http://gateway", good), String(good)).to.not.throw();
+        }
+    });
+
+    it("keeps 512 characters of a gateway message and shows its data", async () => {
+        const body = JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32004, message: "m".repeat(1_000), data: { a: 1 } } });
+        const error = (await fail(replying(body).sendRequest("zeno_getHead", [1]))) as Error & { data?: unknown };
+        expect(error.message.length).to.equal(512);
+        expect(error.message.endsWith("...")).to.equal(true);
+        expect(error.data).to.equal('{"a":1}');
     });
 });
 

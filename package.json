@@ -37,7 +37,7 @@
     "@noble/hashes": "^1.8.0"
   },
   "peerDependencies": {
-    "znn-typescript-sdk": ">=1.0.5"
+    "znn-typescript-sdk": ">=2.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.26.0",
@@ -53,6 +53,6 @@
     "typescript": "^5.4.5",
     "typescript-eslint": "^8.32.0",
     "ws": "^8.18.0",
-    "znn-typescript-sdk": "github:digitalSloth/znn-typescript-sdk#75cd2565bd388c1df6b441bfcc1670e8da483c77"
+    "znn-typescript-sdk": "github:digitalSloth/znn-typescript-sdk#36b1681badde234e035d0224cc0ad24229bc965a"
   }
 }

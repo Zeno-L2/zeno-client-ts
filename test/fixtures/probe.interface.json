@@ -1,0 +1,222 @@
+{
+  "interface_version": 1,
+  "encoding": "zeno-selector-v1",
+  "code_hash": "3077e8032fae3573897b4d7a5994209e2dea9cfac1468c8c83c3651e5eeed908",
+  "methods": [
+    {
+      "name": "put",
+      "selector": "0bbf8fe7",
+      "payable": false,
+      "readonly": false,
+      "inputs": [
+        {
+          "name": "v",
+          "type": "u64"
+        }
+      ],
+      "outputs": [],
+      "description": "Saves `v` in the slot."
+    },
+    {
+      "name": "get",
+      "selector": "f19d7634",
+      "payable": false,
+      "readonly": true,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "present",
+          "type": "bool"
+        },
+        {
+          "name": "value",
+          "type": "u64"
+        }
+      ],
+      "description": "Whether the slot holds a value, and the value or 0."
+    },
+    {
+      "name": "remove_then_get",
+      "selector": "bf56b15c",
+      "payable": false,
+      "readonly": false,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "present",
+          "type": "bool"
+        }
+      ],
+      "description": "Removes the slot, then reads it in the same call."
+    },
+    {
+      "name": "put_remove_then_get",
+      "selector": "d8eff9f9",
+      "payable": false,
+      "readonly": false,
+      "inputs": [
+        {
+          "name": "v",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "present",
+          "type": "bool"
+        }
+      ],
+      "description": "Saves `v`, removes the slot, then reads it in the same call."
+    },
+    {
+      "name": "claim_twice",
+      "selector": "321bf078",
+      "payable": true,
+      "readonly": false,
+      "inputs": [
+        {
+          "name": "first",
+          "type": "u256"
+        },
+        {
+          "name": "second",
+          "type": "u256"
+        }
+      ],
+      "outputs": [],
+      "description": "Claims `first`, then `second`, of the attached deposit."
+    },
+    {
+      "name": "withdraw_many",
+      "selector": "129e7ac9",
+      "payable": false,
+      "readonly": false,
+      "inputs": [
+        {
+          "name": "asset",
+          "type": "assetId"
+        },
+        {
+          "name": "count",
+          "type": "u8"
+        },
+        {
+          "name": "to",
+          "type": "l1Address"
+        }
+      ],
+      "outputs": [],
+      "description": "Registers `count` withdrawals of 1 of `asset` to `to`."
+    },
+    {
+      "name": "emit_many",
+      "selector": "36f3f4b5",
+      "payable": false,
+      "readonly": false,
+      "inputs": [
+        {
+          "name": "count",
+          "type": "u8"
+        }
+      ],
+      "outputs": [],
+      "description": "Emits `count` `Ping` events."
+    },
+    {
+      "name": "fail",
+      "selector": "c6fce06c",
+      "payable": false,
+      "readonly": true,
+      "inputs": [],
+      "outputs": [],
+      "description": "Panics."
+    },
+    {
+      "name": "own_code_hash",
+      "selector": "9d395617",
+      "payable": false,
+      "readonly": true,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "code_hash",
+          "type": "hash"
+        }
+      ],
+      "description": "`ctx.code_hash()`."
+    }
+  ],
+  "on_deposit": {
+    "name": "deposit",
+    "outputs": []
+  },
+  "events": [
+    {
+      "name": "Ping",
+      "topic": "0d18c1720f48c3dac8a666ff6d7f9f0c0e4e488b7e15c58222160f87fc6c55a7",
+      "fields": [
+        {
+          "name": "n",
+          "type": "u8",
+          "indexed": false
+        }
+      ],
+      "description": "One event per `emit_many` step."
+    }
+  ],
+  "errors": [
+    {
+      "code": -1,
+      "name": "MalformedPayload",
+      "fields": [],
+      "description": "a non-empty payload is shorter than a selector, or its arguments do not decode or do not fill the method's exact length"
+    },
+    {
+      "code": -2,
+      "name": "UnknownSelector",
+      "fields": [],
+      "description": "no method has the payload's selector"
+    },
+    {
+      "code": -4,
+      "name": "CapExceeded",
+      "fields": [],
+      "description": "an item added to the effects would break a §25.1 cap, or does not fit the effects arena or the output buffer"
+    },
+    {
+      "code": -5,
+      "name": "ClaimAboveDeposit",
+      "fields": [],
+      "description": "claim_deposit(x) with x above the claimable amount"
+    },
+    {
+      "code": -6,
+      "name": "StoredValueDecode",
+      "fields": [],
+      "description": "a stored value fails to decode"
+    },
+    {
+      "code": -8,
+      "name": "Panic",
+      "fields": [],
+      "description": "the module panicked"
+    },
+    {
+      "code": -9,
+      "name": "InvalidRecipient",
+      "fields": [],
+      "description": "withdraw() to an L1 address that is not a user address"
+    }
+  ],
+  "storage": [
+    {
+      "name": "slot",
+      "kind": "item",
+      "namespace": "0x01",
+      "key": [],
+      "hashed": false,
+      "value": "u64",
+      "description": "One value for the read tests."
+    }
+  ]
+}

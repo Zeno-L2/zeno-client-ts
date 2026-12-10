@@ -15,9 +15,9 @@ const domainId = Number(process.env.ZENO_GATEWAY_DOMAIN ?? "1");
     after(() => client.close());
 
     it("answers chainInfo and getHead", async () => {
-        const info = await client.chainInfo(domainId);
+        const { unverified: info } = await client.chainInfo(domainId);
         expect(info.domainId).to.equal(domainId);
-        const head = await client.getHead(domainId);
+        const { unverified: head } = await client.getHead(domainId);
         expect(["SYNCING", "OK", "INCONSISTENT"]).to.include(head.status);
     });
 

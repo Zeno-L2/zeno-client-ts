@@ -47,23 +47,27 @@ export class HttpClient implements Client {
     }
 
     private async exchange(method: string, parameters: unknown[], abort: AbortController): Promise<unknown> {
+        const id = this.nextId++;
         const response = await this.fetchImpl(this.url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ jsonrpc: "2.0", id: this.nextId++, method, params: parameters }),
+            body: JSON.stringify({ jsonrpc: "2.0", id, method, params: parameters }),
             signal: abort.signal,
             redirect: "error",
         });
         const text = await this.readBounded(method, response, abort);
 
-        let reply: { result?: unknown; error?: unknown } | null = null;
+        let reply: { jsonrpc?: unknown; id?: unknown; result?: unknown; error?: unknown } | null = null;
         try {
             reply = JSON.parse(text);
         } catch {
             // Reported below with the HTTP status.
         }
         if (reply === null || typeof reply !== "object" || Array.isArray(reply)) {
-            throw new Error(`the gateway answered HTTP ${response.status} with a body that is not a JSON-RPC reply`);
+            throw new GatewayProtocolError(`the gateway answered HTTP ${response.status} with a body that is not a JSON-RPC reply`);
+        }
+        if (reply.jsonrpc !== "2.0" || reply.id !== id) {
+            throw new GatewayProtocolError(`${method}: the reply's jsonrpc or id is not the request's`);
         }
         const error = replyError(reply);
         if (error) throw error;

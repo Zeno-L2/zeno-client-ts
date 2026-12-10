@@ -1,3 +1,6 @@
+/** The most characters of a gateway error message the client keeps. */
+export const MESSAGE_LIMIT = 512;
+
 /** The first `max` characters of the text, each outside printable ASCII escaped as `\uXXXX`, cut to `max` characters with `...` when anything is dropped. */
 export function bounded(text: string, max = 80): string {
     const escaped = text.slice(0, max).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);

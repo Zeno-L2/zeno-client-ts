@@ -10,9 +10,12 @@ export function checkTimeout(timeoutMs: number): void {
     }
 }
 
-/** Throws `RangeError` unless `maxSize` is a number of at least 1, because a comparison with NaN never refuses a response. */
+/**
+ * Throws `RangeError` unless `maxSize` is a safe integer of at least 1,
+ * because a comparison with NaN never refuses a response.
+ */
 export function checkMaxSize(maxSize: number): void {
-    if (typeof maxSize !== "number" || !(maxSize >= 1)) {
-        throw new RangeError(`maxResponseSize ${show(maxSize)} is not a number of at least 1`);
+    if (!Number.isSafeInteger(maxSize) || maxSize < 1) {
+        throw new RangeError(`maxResponseSize ${show(maxSize)} is not a safe integer of at least 1`);
     }
 }

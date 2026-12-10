@@ -1,10 +1,13 @@
 import { expect } from "chai";
 import { sha3_256 } from "@noble/hashes/sha3";
-import { Address } from "znn-typescript-sdk";
+import { readFileSync } from "node:fs";
+import { Address, settlement } from "znn-typescript-sdk";
 import {
     UnsupportedEncodingError,
     UnsupportedTypeError,
+    ZenoWriter,
     decodeParams,
+    encodeDeployCall,
     ZenoCodecError,
     interfaceEncoderFor,
     parseInterface,
@@ -16,12 +19,14 @@ import {
     zenoSelectorV1,
 } from "../src/index.js";
 import type { ContractInterface } from "../src/index.js";
+import { encodeValue } from "../src/interface/value.js";
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
 const fromHex = (value: string) => Uint8Array.from(Buffer.from(value, "hex"));
 const utf8 = (text: string) => new TextEncoder().encode(text);
 
 const module = fromHex("0061736d01000000deadbeef");
+const immutable = { upgradePolicy: settlement.UpgradePolicy.IMMUTABLE, owner: Address.fromCore(new Uint8Array(20)) };
 const SHORTFALL_TOPIC = hex(sha3_256(utf8("Deposited")));
 
 // Expected bytes, computed with @noble/hashes sha3_256 and BigInt.asUintN, independent of the SDK.
@@ -58,8 +63,6 @@ const iface: ContractInterface = {
             inputs: [
                 { name: "name", type: "string" },
                 { name: "flag", type: "bool" },
-                { name: "ids", type: "list<u32>" },
-                { name: "pair", type: "(u8,bytes4)" },
             ],
         }),
         method("wide", {
@@ -121,11 +124,14 @@ describe("zeno-selector-v1", () => {
         expect(hex(payload.slice(56))).to.equal("00".repeat(31) + "07");
     });
 
-    it("encodes strings, booleans, lists and tuples", () => {
-        const payload = encoder.encodeCall(iface, "label", ["hi", true, [1, 2], [9, "aabbccdd"]]);
-        expect(hex(payload.slice(4))).to.equal(
-            "00000002" + "6869" + "01" + "00000002" + "00000001" + "00000002" + "09" + "aabbccdd"
-        );
+    it("encodes strings and booleans", () => {
+        const payload = encoder.encodeCall(iface, "label", ["hi", true]);
+        expect(hex(payload.slice(4))).to.equal("00000002" + "6869" + "01");
+    });
+
+    it("keeps a leading byte order mark in a string", () => {
+        const decoded = decodeParams([{ name: "s", type: "string" }], fromHex("00000004" + "efbbbf41"));
+        expect(decoded.s).to.equal("\ufeffA");
     });
 
     it("rejects an unknown method and a wrong argument count or type", () => {
@@ -246,14 +252,22 @@ describe("types", () => {
         for (const bits of [8, 16, 32, 64, 128]) {
             expect(parseType(`i${bits}`)).to.deep.equal({ kind: "int", bits });
         }
-        expect(parseType("(u8,bytes4)")).to.deep.equal({
-            kind: "tuple",
-            elements: [{ kind: "uint", bits: 8 }, { kind: "bytesN", length: 4 }],
-        });
-        expect(parseType("list<(u8,bytes4)>")).to.deep.equal({
-            kind: "list",
-            element: { kind: "tuple", elements: [{ kind: "uint", bits: 8 }, { kind: "bytesN", length: 4 }] },
-        });
+    });
+
+    it("parses assetId by its exact spelling", () => {
+        expect(parseType("assetId")).to.deep.equal({ kind: "assetId" });
+        for (const type of ["assetid", "AssetId", "assetId32", " assetId"]) {
+            expect(() => parseType(type), type).to.throw(UnsupportedTypeError);
+        }
+    });
+
+    it("parses only the types the contract sdk accepts", () => {
+        for (const type of ["list<u32>", "(u8,bytes4)", " u8", "bytes01", "bytes33", "bytes0"]) {
+            expect(() => parseType(type), type).to.throw(UnsupportedTypeError);
+        }
+        for (let length = 1; length <= 32; length++) {
+            expect(parseType(`bytes${length}`)).to.deep.equal({ kind: "bytesN", length });
+        }
     });
 
     it("rejects types outside the vocabulary", () => {
@@ -288,17 +302,20 @@ describe("decoded records", () => {
 });
 
 describe("prepareDeploy and prepareCall", () => {
-    it("returns the module itself with or without an interface", () => {
-        expect(prepareDeploy(module, iface)).to.equal(module);
-        expect(prepareDeploy(module)).to.equal(module);
+    it("returns the DEPLOY payload with or without an interface", () => {
+        const expected = hex(encodeDeployCall(immutable, module));
+        expect(hex(prepareDeploy(module, immutable, iface))).to.equal(expected);
+        expect(hex(prepareDeploy(module, immutable))).to.equal(expected);
     });
 
-    it("checks the code hash, the encoding and the size", () => {
-        expect(() => prepareDeploy(module, { ...iface, code_hash: "00".repeat(32) })).to.throw(/code_hash/);
-        expect(() => prepareDeploy(module, iface, { interfaceEncodings: ["other"] })).to.throw(/does not accept/);
-        expect(() => prepareDeploy(module, iface, { interfaceEncodings: ["zeno-selector-v1"] })).to.not.throw();
-        expect(() => prepareDeploy(new Uint8Array(256 * 1024 + 1))).to.throw(/MaxCodeSize/);
-        expect(() => prepareDeploy(new Uint8Array(0))).to.throw(ZenoCodecError);
+    it("checks the code hash, the encoding and the domain's payload bound", () => {
+        expect(() => prepareDeploy(module, immutable, { ...iface, code_hash: "00".repeat(32) })).to.throw(/code_hash/);
+        expect(() => prepareDeploy(module, immutable, iface, { interfaceEncodings: ["other"] })).to.throw(/does not accept/);
+        expect(() => prepareDeploy(module, immutable, iface, { interfaceEncodings: ["zeno-selector-v1"] })).to.not.throw();
+        const size = encodeDeployCall(immutable, module).length;
+        expect(() => prepareDeploy(module, immutable, iface, { maxChunkedPayload: size })).to.not.throw();
+        expect(() => prepareDeploy(module, immutable, iface, { maxChunkedPayload: size - 1 })).to.throw(/max_chunked_payload/);
+        expect(() => prepareDeploy(new Uint8Array(0), immutable)).to.throw(ZenoCodecError);
     });
 
     it("builds a call payload and refuses one above MaxCallPayload", () => {
@@ -324,5 +341,61 @@ describe("interface files and encoders", () => {
     it("registers zeno-selector-v1 and rejects an unknown encoding", () => {
         expect(interfaceEncoderFor("zeno-selector-v1")).to.equal(zenoSelectorV1);
         expect(() => interfaceEncoderFor("slot-v1")).to.throw(UnsupportedEncodingError);
+    });
+});
+
+describe("assetId", () => {
+    const CANONICAL = "00".repeat(22) + "0102030405060708090a";
+    const spec = parseType("assetId");
+    const encoded = (value: Parameters<typeof encodeValue>[2]) => {
+        const writer = new ZenoWriter();
+        encodeValue(writer, spec, value);
+        return hex(writer.finish());
+    };
+
+    it("encodes a canonical id given as hex, 0x hex or bytes", () => {
+        expect(encoded(CANONICAL)).to.equal(CANONICAL);
+        expect(encoded("0x" + CANONICAL)).to.equal(CANONICAL);
+        expect(encoded(fromHex(CANONICAL))).to.equal(CANONICAL);
+    });
+
+    it("accepts any value in bytes 22 to 31", () => {
+        for (const tail of ["00", "ff"]) {
+            const id = "00".repeat(22) + tail.repeat(10);
+            expect(encoded(id)).to.equal(id);
+        }
+    });
+
+    it("refuses a non-zero byte at each index 0 to 21", () => {
+        for (let index = 0; index < 22; index++) {
+            const bytes = new Uint8Array(32);
+            bytes[index] = 1;
+            const writer = new ZenoWriter();
+            expect(() => encodeValue(writer, spec, bytes), `byte ${index}`).to.throw(ZenoCodecError, /non-canonical AssetID/);
+            expect(writer.finish(), `byte ${index}`).to.have.length(0);
+        }
+    });
+
+    it("refuses 31 and 33 bytes", () => {
+        for (const size of [31, 33]) {
+            expect(() => encodeValue(new ZenoWriter(), spec, new Uint8Array(size)), String(size)).to.throw(ZenoCodecError);
+        }
+    });
+
+    it("accepts an indexed assetId event field", () => {
+        const events = [
+            { name: "Moved", topic: hex(sha3_256(utf8("Moved"))), fields: [{ name: "asset", type: "assetId", indexed: true }] },
+        ];
+        const base = JSON.parse(readFileSync(new URL("./fixtures/counter.interface.json", import.meta.url), "utf8"));
+        expect(() => parseInterface({ ...base, events })).to.not.throw();
+    });
+
+    it("refuses an event whose indexed assetId topic is non-canonical", () => {
+        const vault = parseInterface(JSON.parse(readFileSync(new URL("./fixtures/vault.interface.json", import.meta.url), "utf8")));
+        const topic = vault.events[0].topic;
+        const good = zenoSelectorV1.decodeEvent(vault, [topic, "aa".repeat(32), CANONICAL], fromHex("00".repeat(31) + "01"));
+        expect(good?.fields.asset).to.equal(CANONICAL);
+        expect(() => zenoSelectorV1.decodeEvent(vault, [topic, "aa".repeat(32), "bb".repeat(32)], fromHex("00".repeat(31) + "01")))
+            .to.throw(ZenoCodecError, /non-canonical AssetID/);
     });
 });

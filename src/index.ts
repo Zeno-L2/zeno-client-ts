@@ -12,6 +12,7 @@ export type { ContractMetadata } from "./derive.js";
 export {
     OutboxKind,
     decodeReceipt,
+    decodeEvent,
     decodeExecutionResult,
     decodeOutboxMessage,
     decodeBundle,
@@ -31,7 +32,7 @@ export type {
     UpgradeReturnData,
     RevertData,
 } from "./decode.js";
-export { encodeInput, inputHash, inputRoot, merkleRoot } from "./input.js";
+export { encodeInput, inputHash, merkleRoot } from "./input.js";
 export type { CanonicalInput } from "./input.js";
 export * from "./constants.js";
 export * from "./gateway/index.js";
@@ -39,3 +40,4 @@ export { registerPathDerivation, registerInterfaceEncoder, interfaceEncoderFor, 
 export type { PathDerivation } from "./runtime/registry.js";
 export * from "./interface/index.js";
 export { wasmPathDerivation } from "./runtime/wasm.js";
+export { WASM_DEPLOYER, DeployerOp, encodeDeployCall, encodeUpgradeCall, encodeTransferOwnershipCall } from "./runtime/deployer.js";

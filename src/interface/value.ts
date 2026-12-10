@@ -1,4 +1,4 @@
-import { Address } from "znn-typescript-sdk";
+import { Address, Hash, settlement } from "znn-typescript-sdk";
 import { ZenoCodecError, ZenoReader, ZenoWriter } from "../codec.js";
 import type { Value } from "./types.js";
 import { show } from "../format.js";
@@ -19,64 +19,42 @@ export type TypeSpec =
     | { kind: "bytesN"; length: number }
     | { kind: "string" }
     | { kind: "hash" }
-    | { kind: "l1Address" }
-    | { kind: "list"; element: TypeSpec }
-    | { kind: "tuple"; elements: TypeSpec[] };
+    | { kind: "assetId" }
+    | { kind: "l1Address" };
 
 /**
  * Parses the shared type vocabulary: `u8` to `u256`, `i8` to `i128`,
- * `bool`, `bytes`, `bytesN`, `string`, `hash`, `l1Address`, `list<T>`
- * and the tuple `(T, U)`. Anything else, including `i256`, throws
- * `UnsupportedTypeError`.
+ * `bool`, `bytes`, `bytesN`, `string`, `hash`, `assetId` and
+ * `l1Address`. The text is taken as written: no trimming, and
+ * `bytesN` needs N from 1 to 32
+ * without a leading zero. Anything else, including `i256`, `list<T>`
+ * and tuples, throws `UnsupportedTypeError`.
  */
 export function parseType(text: string): TypeSpec {
-    return parseTypeAt(text, 0);
-}
-
-/** The deepest list and tuple nesting a type can have. */
-const MAX_TYPE_DEPTH = 32;
-
-function parseTypeAt(text: string, depth: number): TypeSpec {
-    const type = text.trim();
-    if (depth > MAX_TYPE_DEPTH) throw new UnsupportedTypeError(type);
-    const uint = /^u(8|16|32|64|128|256)$/.exec(type);
+    const uint = /^u(8|16|32|64|128|256)$/.exec(text);
     if (uint) return { kind: "uint", bits: Number(uint[1]) as 8 | 16 | 32 | 64 | 128 | 256 };
-    const int = /^i(8|16|32|64|128)$/.exec(type);
+    const int = /^i(8|16|32|64|128)$/.exec(text);
     if (int) return { kind: "int", bits: Number(int[1]) as 8 | 16 | 32 | 64 | 128 };
-    if (type === "bool" || type === "bytes" || type === "string" || type === "hash" || type === "l1Address") {
-        return { kind: type };
+    if (text === "bool" || text === "bytes" || text === "string" || text === "hash" || text === "assetId" || text === "l1Address") {
+        return { kind: text };
     }
-    const fixed = /^bytes(\d+)$/.exec(type);
+    const fixed = /^bytes([1-9][0-9]?)$/.exec(text);
     if (fixed) {
         const length = Number(fixed[1]);
-        if (length < 1 || length > 32) throw new UnsupportedTypeError(type);
-        return { kind: "bytesN", length };
+        if (length <= 32) return { kind: "bytesN", length };
     }
-    const list = /^list<(.+)>$/.exec(type);
-    if (list) return { kind: "list", element: parseTypeAt(list[1], depth + 1) };
-    const tuple = /^\((.*)\)$/.exec(type);
-    if (tuple) {
-        if (tuple[1].trim() === "") throw new UnsupportedTypeError(type);
-        return { kind: "tuple", elements: splitTop(tuple[1]).map((t) => parseTypeAt(t, depth + 1)) };
-    }
-    throw new UnsupportedTypeError(type);
+    throw new UnsupportedTypeError(text);
 }
 
-function splitTop(text: string): string[] {
-    const parts: string[] = [];
-    let depth = 0;
-    let start = 0;
-    for (let i = 0; i < text.length; i++) {
-        if (text[i] === "<" || text[i] === "(") depth++;
-        else if (text[i] === ">" || text[i] === ")") depth--;
-        else if (text[i] === "," && depth === 0) {
-            parts.push(text.slice(start, i));
-            start = i + 1;
-        }
+/** True when go-zenon maps the 32-byte asset id to a token standard. */
+const isCanonicalAssetId = (bytes: Uint8Array): boolean => {
+    try {
+        settlement.ztsFromAssetId(new Hash(Buffer.from(bytes)));
+        return true;
+    } catch {
+        return false;
     }
-    parts.push(text.slice(start));
-    return parts;
-}
+};
 
 const hexBytes = (value: string, what: string): Uint8Array => {
     const hex = value.replace(/^0x/i, "");
@@ -144,23 +122,18 @@ export function encodeValue(writer: ZenoWriter, spec: TypeSpec, value: Value, wh
         case "hash":
             writer.bytes32(asBytes(value, what));
             return;
+        case "assetId": {
+            const bytes = asBytes(value, what);
+            if (bytes.length === 32 && !isCanonicalAssetId(bytes)) {
+                throw new ZenoCodecError(`${show(what)} is a non-canonical AssetID`);
+            }
+            writer.bytes32(bytes);
+            return;
+        }
         case "l1Address":
             if (typeof value !== "string") throw new ZenoCodecError(`${show(what)} must be an address string`);
             writer.address(parseAddress(value, what));
             return;
-        case "list": {
-            if (!Array.isArray(value)) throw new ZenoCodecError(`${show(what)} must be a list`);
-            writer.u32(value.length);
-            value.forEach((item, i) => encodeValue(writer, spec.element, item, `${what}[${i}]`));
-            return;
-        }
-        case "tuple": {
-            if (!Array.isArray(value) || value.length !== spec.elements.length) {
-                throw new ZenoCodecError(`${show(what)} must be a tuple of ${show(spec.elements.length)} values`);
-            }
-            spec.elements.forEach((element, i) => encodeValue(writer, element, value[i], `${what}.${i}`));
-            return;
-        }
     }
 }
 
@@ -191,23 +164,20 @@ export function decodeValue(reader: ZenoReader, spec: TypeSpec): Value {
             return reader.fixed(spec.length);
         case "string":
             try {
-                return new TextDecoder("utf-8", { fatal: true }).decode(reader.bytes());
+                return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(reader.bytes());
             } catch (error) {
                 if (error instanceof ZenoCodecError) throw error;
                 throw new ZenoCodecError("a string is not valid UTF-8");
             }
         case "hash":
             return Buffer.from(reader.bytes32()).toString("hex");
+        case "assetId": {
+            const bytes = reader.bytes32();
+            if (!isCanonicalAssetId(bytes)) throw new ZenoCodecError("non-canonical AssetID");
+            return Buffer.from(bytes).toString("hex");
+        }
         case "l1Address":
             return Address.fromCore(Buffer.from(reader.address())).toString();
-        case "list": {
-            const count = reader.u32();
-            const out: Value[] = [];
-            for (let i = 0; i < count; i++) out.push(decodeValue(reader, spec.element));
-            return out;
-        }
-        case "tuple":
-            return spec.elements.map((element) => decodeValue(reader, element));
     }
 }
 

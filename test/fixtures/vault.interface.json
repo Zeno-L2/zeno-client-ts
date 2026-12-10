@@ -11,7 +11,7 @@
       "inputs": [
         {
           "name": "asset",
-          "type": "bytes32"
+          "type": "assetId"
         },
         {
           "name": "amount",
@@ -42,7 +42,7 @@
         },
         {
           "name": "asset",
-          "type": "bytes32",
+          "type": "assetId",
           "indexed": true
         },
         {
@@ -64,7 +64,7 @@
         },
         {
           "name": "asset",
-          "type": "bytes32",
+          "type": "assetId",
           "indexed": true
         },
         {
@@ -88,7 +88,7 @@
       "fields": [
         {
           "name": "asset",
-          "type": "bytes32"
+          "type": "assetId"
         },
         {
           "name": "requested",
@@ -174,7 +174,7 @@
         },
         {
           "name": "asset",
-          "type": "bytes32"
+          "type": "assetId"
         }
       ],
       "hashed": true,

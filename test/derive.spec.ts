@@ -6,11 +6,18 @@ import {
     l1Caller,
     sha3,
     smtKey,
+    ZenoCodecError,
 } from "../src/index.js";
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
 
 describe("settlement derivations", () => {
+    it("refuses a local state key above 32 bytes", () => {
+        const id = new Hash(Buffer.alloc(32, 1));
+        expect(smtKey(id, new Uint8Array(32))).to.be.instanceOf(Hash);
+        expect(() => smtKey(id, new Uint8Array(33))).to.throw(ZenoCodecError, /33 bytes, above 32/);
+    });
+
     it("uses SHA3-256, not Keccak-256", () => {
         expect(hex(sha3())).to.equal("a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a");
     });

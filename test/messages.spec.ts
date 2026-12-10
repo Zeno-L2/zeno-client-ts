@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { Address, settlement } from "znn-typescript-sdk";
 import {
     ZenoWriter,
     encodeTag,
@@ -89,7 +90,7 @@ describe("error messages that quote caller or gateway input", () => {
     });
 
     it("caps the encoding of an interface a domain does not accept", () => {
-        const error = thrown(() => prepareDeploy(new Uint8Array([1]), iface({ encoding: HOSTILE }), { interfaceEncodings: ["zeno-selector-v1"] }));
+        const error = thrown(() => prepareDeploy(new Uint8Array([1]), { upgradePolicy: settlement.UpgradePolicy.IMMUTABLE, owner: Address.fromCore(new Uint8Array(20)) }, iface({ encoding: HOSTILE }), { interfaceEncodings: ["zeno-selector-v1"] }));
         expect(error.message).to.include("does not accept");
         bounded(error);
     });

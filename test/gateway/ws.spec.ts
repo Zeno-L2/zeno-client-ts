@@ -48,7 +48,7 @@ describe("GatewayClient subscribe over a WebSocket", function () {
             const got = await new Promise<unknown>((resolve, reject) => {
                 gateway.subscribe("heads", [1], resolve).catch(reject);
             });
-            expect(got).to.deep.equal({ pad: "x".repeat(100) });
+            expect(got).to.deep.equal({ unverified: { pad: "x".repeat(100) } });
         } finally {
             gateway.close();
             await server.close();
@@ -157,13 +157,13 @@ describe("GatewayClient over a platform WebSocket", () => {
     });
 
     it("accepts a message of emoji whose byte length equals the limit", async () => {
-        const head = '{"jsonrpc":"2.0","id":1,"result":"';
-        const text = `${head}${"\u{1F600}".repeat(30)}"}`;
+        const head = '{"jsonrpc":"2.0","id":1,"result":{"v":"';
+        const text = `${head}${"\u{1F600}".repeat(30)}"}}`;
         const gateway = await GatewayClient.connect("ws://gateway.test", { maxResponseSize: Buffer.byteLength(text) });
         const fake = FakeWebSocket.instances[0];
         const answered = gateway.getHead(1);
         fake.deliver(text);
-        expect(await answered).to.equal("\u{1F600}".repeat(30));
+        expect((await answered).unverified).to.deep.equal({ v: "\u{1F600}".repeat(30) });
     });
 
     it("rejects the request and reports when building its error throws", async function () {
@@ -199,7 +199,7 @@ describe("GatewayClient over a platform WebSocket", () => {
         fake.deliver(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "sub-1" }));
         await subscribed;
         fake.deliver(note(5));
-        expect(got).to.deep.equal([{ pad: "xxxxx" }]);
+        expect(got).to.deep.equal([{ unverified: { pad: "xxxxx" } }]);
         expect(JSON.parse(fake.sent[0])).to.deep.include({ method: "zeno_subscribe", params: ["heads", 1] });
     });
 
@@ -321,7 +321,7 @@ describe("a GatewaySocket against a hostile gateway", function () {
         try {
             const error = await settle(gateway.getHead(1));
             expect(error).to.be.instanceOf(Error);
-            expect(error!.message.length).to.be.below(200);
+            expect(error!.message.length).to.be.at.most(512);
         } finally {
             gateway.close();
             await server.close();
@@ -452,13 +452,13 @@ describe("a GatewaySocket against a hostile gateway", function () {
     it("leaves other requests alone for an unknown id and a repeated id", async () => {
         const server = await hostile((socket, { id }) => {
             reply(socket, 9_999, { result: "stray" });
-            reply(socket, id, { result: "first" });
-            reply(socket, id, { result: "second" });
+            reply(socket, id, { result: { v: "first" } });
+            reply(socket, id, { result: { v: "second" } });
         });
         const { gateway, errors } = await connected(server);
         try {
-            expect(await gateway.getHead(1)).to.equal("first");
-            expect(await gateway.getHead(2)).to.equal("first");
+            expect((await gateway.getHead(1)).unverified).to.deep.equal({ v: "first" });
+            expect((await gateway.getHead(2)).unverified).to.deep.equal({ v: "first" });
             expect(errors).to.deep.equal([]);
         } finally {
             gateway.close();
@@ -586,7 +586,7 @@ describe("a GatewayClient's early notifications", () => {
     });
     const early = (gateway: GatewayClient) => (gateway as unknown as { early: Map<string, unknown[]> }).early;
     const queuedResults = (gateway: GatewayClient) => [...early(gateway).values()].reduce((sum, queue) => sum + queue.length, 0);
-    const send = (fake: FakeWebSocket, subscription: string, result: unknown = 1) =>
+    const send = (fake: FakeWebSocket, subscription: string, result: unknown = { n: 1 }) =>
         fake.deliver(JSON.stringify({ jsonrpc: "2.0", method: "zeno_subscription", params: { subscription, result } }));
 
     it("caps the results queued across all ids while a subscribe is in flight and clears them afterwards", async () => {
@@ -599,7 +599,7 @@ describe("a GatewayClient's early notifications", () => {
         expect(queuedResults(gateway)).to.equal(16);
         fake.deliver(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "sub-1" }));
         await subscribed;
-        expect(got).to.deep.equal([1]);
+        expect(got).to.deep.equal([{ unverified: { n: 1 } }]);
         expect(early(gateway).size).to.equal(0);
     });
 
@@ -610,13 +610,13 @@ describe("a GatewayClient's early notifications", () => {
         const got: unknown[] = [];
         const subscribed = gateway.subscribe("heads", [1], (r) => {
             got.push(r);
-            throw new Error(`handler failed on ${r}`);
+            throw new Error(`handler failed on ${(r.unverified as unknown as { n: number }).n}`);
         });
-        send(fake, "sub-1", 1);
+        send(fake, "sub-1", { n: 1 });
         fake.deliver(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "sub-1" }));
         await subscribed;
-        send(fake, "sub-1", 2);
-        expect(got).to.deep.equal([1, 2]);
+        send(fake, "sub-1", { n: 2 });
+        expect(got).to.deep.equal([{ unverified: { n: 1 } }, { unverified: { n: 2 } }]);
         expect(errors.map((e) => e.message)).to.deep.equal(["handler failed on 1", "handler failed on 2"]);
     });
 
@@ -642,13 +642,13 @@ describe("a GatewayClient's early notifications", () => {
         const got: unknown[] = [];
         const first = gateway.subscribe("heads", [1], () => undefined);
         const second = gateway.subscribe("heads", [2], (r) => got.push(r));
-        for (let i = 0; i < 16; i++) send(fake, "sub-1", i);
+        for (let i = 0; i < 16; i++) send(fake, "sub-1", { n: i });
         answer(fake, 1, "sub-1");
         await first;
-        send(fake, "sub-2", "late");
+        send(fake, "sub-2", { n: "late" });
         answer(fake, 2, "sub-2");
         await second;
-        expect(got).to.deep.equal(["late"]);
+        expect(got).to.deep.equal([{ unverified: { n: "late" } }]);
     });
 
     it("starts the early count again once no subscribe is in flight", async () => {
@@ -660,10 +660,10 @@ describe("a GatewayClient's early notifications", () => {
         await first;
         const got: unknown[] = [];
         const second = gateway.subscribe("heads", [2], (r) => got.push(r));
-        send(fake, "sub-2", "early");
+        send(fake, "sub-2", { n: "early" });
         answer(fake, 2, "sub-2");
         await second;
-        expect(got).to.deep.equal(["early"]);
+        expect(got).to.deep.equal([{ unverified: { n: "early" } }]);
     });
 
     it("resolves subscribe when both the handler and onError throw on an early result", async () => {

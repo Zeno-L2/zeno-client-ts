@@ -1,4 +1,4 @@
-import { bounded, show } from "../format.js";
+import { MESSAGE_LIMIT, bounded, show } from "../format.js";
 
 /**
  * The error a JSON-RPC reply carries, or null when it carries none. Both
@@ -10,6 +10,8 @@ export function replyError(reply: { error?: unknown }): (Error & { code?: unknow
     if (error === undefined || error === null) return null;
     if (typeof error !== "object") return new Error(show(error));
     const fields = error as { code?: unknown; message?: unknown; data?: unknown };
-    const message = fields.message === undefined ? "gateway error" : typeof fields.message === "string" ? bounded(fields.message) : bounded(show(fields.message));
-    return Object.assign(new Error(message), { code: fields.code, data: fields.data });
+    const message = fields.message === undefined
+        ? "gateway error"
+        : bounded(typeof fields.message === "string" ? fields.message : show(fields.message), MESSAGE_LIMIT);
+    return Object.assign(new Error(message), { code: fields.code, data: fields.data === undefined ? undefined : show(fields.data) });
 }

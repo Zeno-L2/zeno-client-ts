@@ -77,7 +77,7 @@ export interface ContractInterface {
     storage: StorageDef[];
 }
 
-export type Value = bigint | number | boolean | string | Uint8Array | Value[];
+export type Value = bigint | number | boolean | string | Uint8Array;
 
 export interface DecodedEvent {
     name: string;

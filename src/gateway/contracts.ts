@@ -2,10 +2,11 @@ import { hexToBytes } from "../bytes.js";
 import { sha3 } from "../derive.js";
 import { GatewayVerificationError, UnsupportedProfileError } from "./errors.js";
 import type { GatewayClient } from "./client.js";
-import type { Verified } from "./verify.js";
+import type { RootChecked } from "./verify.js";
 import { requireRecord, toHex } from "./verify.js";
-import type { Hex, ProfileInfo, ReadResult, Tag } from "./types.js";
+import type { Hex, ProfileInfo, ReadAnswer, Tag } from "./types.js";
 import { show } from "../format.js";
+import type { ContractInterface } from "../interface/types.js";
 
 export const CONTRACTS_PROFILE = "contracts/1";
 
@@ -25,7 +26,7 @@ export interface ContractView {
     upgradePolicy: "IMMUTABLE" | "OWNER_UPGRADEABLE" | null;
     owner: string | null;
     ownerCaller: Hex | null;
-    quota: { purchased: number; used: number } | null;
+    quota: { purchased: bigint; used: bigint } | null;
     nativeAddress: string | null;
 }
 
@@ -37,8 +38,8 @@ export interface StorageView {
 export interface DeployedContract {
     contractId: Hex;
     sendHash: Hex;
-    globalInputIndex: number;
-    batchId: number;
+    globalInputIndex: bigint;
+    batchId: bigint;
 }
 
 export interface DeployerView {
@@ -52,8 +53,18 @@ export interface ModuleView {
 }
 
 /**
+ * A module the client checked against its hash. The batch is
+ * Settlement's only when the root was checked against Settlement;
+ * otherwise it is the gateway's and sits under `unverified`.
+ */
+export type ModuleAnswer =
+    | { sourceCodeHash: Hex; module: Uint8Array; batchId: bigint }
+    | { sourceCodeHash: Hex; module: Uint8Array; unverified: { batchId: bigint } };
+
+/**
  * Typed helpers for the `contracts/1` profile. Code written against it
- * works for every runtime that implements it.
+ * works for every runtime that implements it. `features` and
+ * `interfaceEncodings` are the gateway's description, unverified.
  */
 export class ContractsProfile {
     readonly features: ContractFeatures;
@@ -72,13 +83,16 @@ export class ContractsProfile {
             deposits: f.deposits === true,
             nativeAddresses: f.nativeAddresses === true,
         };
+        if (!Array.isArray(profile.interfaceEncodings) || profile.interfaceEncodings.some((e) => typeof e !== "string")) {
+            throw new GatewayVerificationError("zeno_chainInfo", "result structure", "interfaceEncodings is not a list of strings");
+        }
         this.interfaceEncodings = profile.interfaceEncodings;
     }
 
     /** The `interfaceEncodings` the domain accepts. */
     readonly interfaceEncodings: string[];
 
-    contract(contractId: Hex, tag?: Tag): Promise<Verified<ReadResult<ContractView>>> {
+    contract(contractId: Hex, tag?: Tag): Promise<RootChecked<ReadAnswer<ContractView>>> {
         return this.gateway.read<ContractView>(this.domainId, "contract", { contractId }, tag);
     }
 
@@ -95,17 +109,42 @@ export class ContractsProfile {
     }
 
     /**
-     * Fetches a deployed module by its as-deployed `sourceCodeHash` and
-     * checks `SHA3-256(module)` against it.
+     * Throws `GatewayVerificationError` unless the contract's
+     * `sourceCodeHash`, proven against the root Settlement accepted, is
+     * `iface.code_hash`. The binding holds at the batch it checked: an
+     * upgrade of an `OWNER_UPGRADEABLE` contract after that batch voids
+     * it, so check again before each call you sign.
      */
-    async module(sourceCodeHash: Hex, tag?: Tag): Promise<{ sourceCodeHash: Hex; module: Uint8Array; batchId: number; verified: boolean }> {
+    async checkInterface(contractId: Hex, iface: ContractInterface, tag?: Tag): Promise<void> {
+        const read = await this.contract(contractId, tag);
+        const fail = (detail: string) => new GatewayVerificationError("zeno_read", "interface binding", detail);
+        if (!read.check.rootChecked || !read.check.pathsChecked || "unverified" in read) {
+            throw fail("the contract view is not checked against Settlement's root");
+        }
+        const sourceCodeHash = read.result?.sourceCodeHash ?? null;
+        if (sourceCodeHash === null) throw fail(`no contract at ${show(contractId)}`);
+        if (sourceCodeHash !== iface.code_hash.toLowerCase()) {
+            throw fail(`the contract's source code hash is not the interface file's code_hash`);
+        }
+    }
+
+    /**
+     * Fetches a deployed module by its as-deployed `sourceCodeHash` and
+     * checks `SHA3-256(module)` against it. It does not prove that any
+     * contract in the domain runs the module.
+     */
+    async module(sourceCodeHash: Hex, tag?: Tag): Promise<ModuleAnswer> {
         const read = await this.gateway.read<ModuleView>(this.domainId, "module", { sourceCodeHash }, tag);
-        const result = requireRecord<ModuleView>("zeno_read", read.result);
+        const answer = "unverified" in read ? read.unverified : read;
+        const result = requireRecord<ModuleView>("zeno_read", answer.unproven);
         const bytes = hexToBytes(result.module, "the module", (detail) => new GatewayVerificationError("zeno_read", "module hash", detail));
         if (toHex(sha3(bytes)) !== sourceCodeHash.toLowerCase() || result.sourceCodeHash !== sourceCodeHash.toLowerCase()) {
             throw new GatewayVerificationError("zeno_read", "module hash", `the module does not hash to ${show(sourceCodeHash)}`);
         }
-        return { sourceCodeHash: result.sourceCodeHash, module: bytes, batchId: read.batchId, verified: read.verified };
+        if ("unverified" in read) {
+            return { sourceCodeHash: result.sourceCodeHash, module: bytes, unverified: { batchId: answer.batchId } };
+        }
+        return { sourceCodeHash: result.sourceCodeHash, module: bytes, batchId: answer.batchId };
     }
 
     /** The `contractId` whose native form is `address`. Only when the domain sets `nativeAddresses`. */
@@ -129,7 +168,7 @@ export class ContractsProfile {
 
 /** Throws `UnsupportedProfileError` when the domain does not implement `contracts/1`. */
 export async function contractsProfile(gateway: GatewayClient, domainId: number): Promise<ContractsProfile> {
-    const info = await gateway.info(domainId);
+    const info = (await gateway.info(domainId)).unverified;
     if (!Array.isArray(info.profiles)) {
         throw new GatewayVerificationError("zeno_chainInfo", "result structure", "profiles is not a list");
     }

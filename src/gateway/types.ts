@@ -8,8 +8,8 @@ export type Tag = TagName | bigint | number;
 export type DomainStatus = "SYNCING" | "OK" | "INCONSISTENT";
 
 export interface TagHead {
-    batchId: number;
-    lastInputSeq: number;
+    batchId: bigint;
+    lastInputSeq: bigint;
     postStateRoot: Hex;
     verified: boolean;
 }
@@ -17,7 +17,7 @@ export interface TagHead {
 export interface Head {
     domainId: number;
     status: DomainStatus;
-    inconsistentAt: number | null;
+    inconsistentAt: bigint | null;
     pending: TagHead | null;
     latest: TagHead | null;
     finalized: TagHead | null;
@@ -50,41 +50,39 @@ export interface ChainInfo {
     runtimeKind: string | null;
     stfSpecHash: Hex | null;
     status: DomainStatus;
-    inconsistentAt: number | null;
+    inconsistentAt: bigint | null;
     profiles: ProfileInfo[];
     views: ViewInfo[];
 }
 
 export interface BatchInput {
-    globalInputIndex: number;
+    globalInputIndex: bigint;
     sendHash: Hex;
     status: string;
 }
 
 export interface Batch {
     domainId: number;
-    batchId: number;
+    batchId: bigint;
     verified: boolean;
-    firstInputSeq: number;
-    lastInputSeq: number;
+    firstInputSeq: bigint;
+    lastInputSeq: bigint;
     preStateRoot: Hex;
     postStateRoot: Hex;
-    inputRoot: Hex;
     receiptRoot: Hex;
-    eventRoot: Hex;
     outboxRoot: Hex;
     daHash: Hex;
     inputs: BatchInput[];
 }
 
 export interface ReceiptJson {
-    inputIndex: number;
+    inputIndex: bigint;
     inputHash: Hex;
-    batchId: number;
+    batchId: bigint;
     contractId: Hex;
     codeHash: Hex;
     status: string;
-    gasUsed: number;
+    gasUsed: bigint;
     abortCode: number;
     stateDiffHash: Hex;
     returnHash: Hex;
@@ -96,7 +94,7 @@ export interface ReceiptJson {
 
 export interface EventJson {
     contractId: Hex;
-    inputIndex: number;
+    inputIndex: bigint;
     eventIndex: number;
     topics: Hex[];
     data: Hex;
@@ -105,7 +103,7 @@ export interface EventJson {
 export interface OutboxJson {
     outboxId: Hex;
     sourceContract: Hex;
-    inputIndex: number;
+    inputIndex: bigint;
     outboxIndex: number;
     kind: string;
     targetContract: Hex | null;
@@ -115,15 +113,18 @@ export interface OutboxJson {
     payload: Hex;
 }
 
-/** The domain's decoded input, or null when the domain has no reader. */
+/**
+ * The domain's decoded input, or null when the domain has no reader.
+ * `plasmaLimit`, `bytes` and `totalSize` are `bigint`.
+ */
 export type DecodedInput = ({ kind: string; inputKind: number; sourceAccountBlockHash: Hex } & Record<string, unknown>) | null;
 
 export interface ReceiptResult {
     domainId: number;
-    batchId: number;
+    batchId: bigint;
     verified: boolean;
     tag: TagName;
-    globalInputIndex: number;
+    globalInputIndex: bigint;
     sendHash: Hex;
     sender: string;
     receipt: ReceiptJson;
@@ -131,6 +132,30 @@ export interface ReceiptResult {
     events: EventJson[];
     outbox: OutboxJson[];
     input: DecodedInput;
+}
+
+export interface EventProof {
+    /** The event's canonical encoding. */
+    event: Hex;
+    /** Its MerkleProof against the receipt's eventRoot. */
+    inclusionProof: Hex;
+}
+
+/** zeno_getReceiptProof's result: what proves one input and its events against its batch's receiptRoot. */
+export interface ReceiptProofResult {
+    domainId: number;
+    batchId: bigint;
+    verified: boolean;
+    tag: TagName;
+    globalInputIndex: bigint;
+    receiptRoot: Hex;
+    /** The canonical input encoding. */
+    inputData: Hex;
+    /** The receipt's canonical encoding. */
+    receipt: Hex;
+    /** The MerkleProof of `receipt` against `receiptRoot`. */
+    inclusionProof: Hex;
+    events: EventProof[];
 }
 
 export interface PathProof {
@@ -142,7 +167,7 @@ export interface PathProof {
 
 export interface StateResult {
     domainId: number;
-    batchId: number;
+    batchId: bigint;
     verified: boolean;
     postStateRoot: Hex;
     path: Hex;
@@ -152,15 +177,24 @@ export interface StateResult {
 
 export interface ProofResult {
     domainId: number;
-    batchId: number;
+    batchId: bigint;
     verified: boolean;
     postStateRoot: Hex;
     proofs: PathProof[];
 }
 
+/**
+ * A path proof the client verified against postStateRoot. present and
+ * value are the proven leaf's.
+ */
+export interface ProvenPathProof { path: Hex; present: boolean; value: Hex | null; proof: Hex }
+
+/** The proven part of zeno_getProof's answer. */
+export interface ProofAnswer { domainId: number; batchId: bigint; postStateRoot: Hex; proofs: ProvenPathProof[] }
+
 export interface ReadResult<T = unknown> {
     domainId: number;
-    batchId: number;
+    batchId: bigint;
     verified: boolean;
     postStateRoot: Hex;
     view: string;
@@ -168,23 +202,69 @@ export interface ReadResult<T = unknown> {
     proofs: PathProof[];
 }
 
+/**
+ * The gateway's answer after a record check. The client decoded each
+ * value under a u64 key into a `bigint` and checked nothing else. A
+ * value under `unverified` is wholly unverified, whatever the keys
+ * beside it say: nothing inside it is the client's.
+ */
+export interface Unverified<T> { readonly unverified: T }
+
+export interface ReadAnswer<T = unknown> {
+    domainId: number;
+    batchId: bigint;
+    postStateRoot: Hex;
+    view: string;
+    /**
+     * The result rebuilt from the proven leaves; null for a view that
+     * carries no state proof.
+     */
+    result: T | null;
+    /**
+     * The gateway's result of a view that carries no state proof; null
+     * for a proven view.
+     */
+    unproven: T | null;
+}
+
+/** A batch whose commitments equal the entry Settlement holds. */
+export interface BatchAnswer {
+    domainId: number;
+    batchId: bigint;
+    preStateRoot: Hex;
+    postStateRoot: Hex;
+    receiptRoot: Hex;
+    outboxRoot: Hex;
+    daHash: Hex;
+    /** The input range and list as the gateway sent them. */
+    unproven: { firstInputSeq: bigint; lastInputSeq: bigint; inputs: BatchInput[] };
+}
+
+/**
+ * getBatch's answer: proven when Settlement's entry was compared, else
+ * the gateway's word.
+ */
+export type BatchResult =
+    | (BatchAnswer & { check: { rootChecked: true } })
+    | (Unverified<Batch> & { check: { rootChecked: false } });
+
 export interface InputItem {
-    globalInputIndex: number;
-    batchId: number;
+    globalInputIndex: bigint;
+    batchId: bigint;
     verified: boolean;
     sendHash: Hex;
     sender: string;
     inputKind: number;
-    receipt: { status: string; contractId: Hex; gasUsed: number; abortCode: number };
+    receipt: { status: string; contractId: Hex; gasUsed: bigint; abortCode: number };
     input: DecodedInput;
 }
 
-export type EventItem = EventJson & { batchId: number; verified: boolean };
-export type OutboxItem = OutboxJson & { batchId: number; verified: boolean };
+export type EventItem = EventJson & { batchId: bigint; verified: boolean };
+export type OutboxItem = OutboxJson & { batchId: bigint; verified: boolean };
 
 export interface Page<T> {
     domainId: number;
-    batchId: number | null;
+    batchId: bigint | null;
     verified: boolean;
     items: T[];
     nextCursor: string | null;
@@ -217,7 +297,7 @@ export interface OutboxFilter extends ListFilter {
 
 export interface OutboxProofResult {
     domainId: number;
-    batchId: number;
+    batchId: bigint;
     verified: boolean;
     tag: TagName;
     outboxId: Hex;
@@ -228,9 +308,54 @@ export interface OutboxProofResult {
     processedOutbox: boolean;
 }
 
+/**
+ * A zeno_getOutboxProof answer whose root Settlement's entry
+ * confirmed.
+ */
+export interface OutboxProofAnswer {
+    domainId: number;
+    batchId: bigint;
+    outboxId: Hex;
+    outboxRoot: Hex;
+    message: Hex;
+    inclusionProof: Hex;
+    /** The message decoded from message. */
+    decoded: OutboxJson;
+    /** Settlement's finality at the check's height. */
+    finalized: boolean;
+    /** Settlement's processedOutbox at the same height. */
+    processedOutbox: boolean;
+}
+
+/**
+ * getOutboxProof's answer. Without a root Settlement confirmed, the
+ * message, its decoding and the proof fold only to the gateway's own
+ * root, so only the id the caller asked for stays at top level and
+ * the rest is the gateway's word.
+ */
+export type OutboxProofReply =
+    | (OutboxProofAnswer & { check: { rootChecked: true } })
+    | ({ outboxId: Hex }
+        & Unverified<{
+            domainId: number;
+            batchId: bigint;
+            outboxRoot: Hex;
+            message: Hex;
+            inclusionProof: Hex;
+            decoded: OutboxJson;
+        }>
+        & { check: { rootChecked: false } });
+
+export interface BundleAnswer {
+    daHash: Hex;
+    bundle: Hex;
+    unproven: { domainId: number; batchId: bigint };
+    check: { hashChecked: true };
+}
+
 export interface BundleResult {
     domainId: number;
-    batchId: number;
+    batchId: bigint;
     verified: boolean;
     daHash: Hex;
     bundle: Hex;
@@ -238,7 +363,7 @@ export interface BundleResult {
 
 export interface SidecarResult {
     domainId: number;
-    batchId: number;
+    batchId: bigint;
     verified: boolean;
     daHash: Hex;
     sidecar: Hex;
@@ -262,16 +387,16 @@ export interface StateDiffJson {
 
 export interface SimulateResult {
     domainId: number;
-    batchId: number;
+    batchId: bigint;
     postStateRoot: Hex;
     verified: false;
     simulated: true;
-    inputIndex: number;
-    momentumHeight: number;
-    momentumTime: number;
+    inputIndex: bigint;
+    momentumHeight: bigint;
+    momentumTime: bigint;
     momentumHash: Hex;
     status: string;
-    gasUsed: number;
+    gasUsed: bigint;
     abortCode: number;
     contractId: Hex;
     codeHash: Hex;
@@ -285,7 +410,7 @@ export type HeadsNotification = Head;
 
 export interface ReceiptNotification {
     domainId: number;
-    batchId: number;
+    batchId: bigint;
     daHash: Hex;
     sendHash: Hex;
     tag: TagName;
@@ -295,7 +420,7 @@ export interface ReceiptNotification {
 
 export interface EventsNotification {
     domainId: number;
-    batchId: number;
+    batchId: bigint;
     daHash: Hex;
     verified: boolean;
     removed: boolean;
@@ -305,7 +430,7 @@ export interface EventsNotification {
 export interface SubscriptionKinds {
     heads: { params: [domainId: number]; result: HeadsNotification };
     receipt: { params: [sendHash: Hex]; result: ReceiptNotification };
-    events: { params: [filter: { domainId: number; contractId?: Hex; topics?: (Hex | null)[] }, tag?: Tag]; result: EventsNotification };
+    events: { params: [filter: { domainId: number; contractId?: Hex; topics?: (Hex | null)[] }, tag?: "latest" | "pending"]; result: EventsNotification };
 }
 
 /**

@@ -1,4 +1,4 @@
-import { bounded, show } from "../format.js";
+import { MESSAGE_LIMIT, bounded, show } from "../format.js";
 
 /** An error answered by the gateway, with its JSON-RPC code. */
 export class GatewayError extends Error {
@@ -6,7 +6,7 @@ export class GatewayError extends Error {
         message: string,
         public readonly code: number,
         public readonly method?: string,
-        public readonly data?: unknown
+        public readonly data?: string
     ) {
         super(message);
         this.name = new.target.name;
@@ -20,6 +20,22 @@ export class DomainInconsistentError extends GatewayError {}
 export class NotFoundError extends GatewayError {}
 export class UnknownViewError extends GatewayError {}
 export class SimulationUnavailableError extends GatewayError {}
+
+/** Why the gateway asks the caller to retry a simulation. */
+export type SimulationRetryReason = "busy" | "stopped" | "restarting";
+
+const RETRYABLE = new Map<string, SimulationRetryReason>([
+    ["no simulator is free; retry later", "busy"],
+    ["the simulator stopped during the simulation; retry", "stopped"],
+    ["the simulator is restarting under the domain's new runtimeConfig; retry", "restarting"],
+]);
+
+/** A -32006 answer the gateway asks the caller to retry. */
+export class SimulationRetryableError extends SimulationUnavailableError {
+    constructor(message: string, code: number, method: string | undefined, data: string | undefined, readonly reason: SimulationRetryReason) {
+        super(message, code, method, data);
+    }
+}
 export class InvalidParamsError extends GatewayError {}
 
 /** The domain does not implement a profile the caller needs. */
@@ -46,15 +62,40 @@ export class GatewayVerificationError extends Error {
     }
 }
 
+/**
+ * The gateway connection broke the protocol or a transport limit: a
+ * malformed message, too many requests in flight, or a request that
+ * got no answer in time.
+ */
+export class GatewayProtocolError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "GatewayProtocolError";
+    }
+}
+
 /** A gateway response is larger than the response size limit. The transport stops reading once the limit is passed. */
-export class ResponseSizeError extends GatewayVerificationError {
-    constructor(method: string, public readonly limit: number) {
-        super(method, "response size", `the response is larger than the limit of ${show(limit)} bytes`);
+export class ResponseSizeError extends GatewayProtocolError {
+    constructor(readonly method: string, readonly limit: number) {
+        super(`${method}: response size failed: the response is larger than the limit of ${show(limit)} bytes`);
         this.name = "ResponseSizeError";
     }
 }
 
-const BY_CODE: Record<number, new (message: string, code: number, method?: string, data?: unknown) => GatewayError> = {
+/**
+ * The client cannot confirm the answer's tag at its own Settlement
+ * height, and the answer contradicts nothing Settlement holds: the
+ * client's height and the gateway's last poll differ. Retry. One that
+ * persists means the gateway is behind or misreports its tag.
+ */
+export class StaleAnswerError extends GatewayVerificationError {
+    constructor(method: string, detail: string) {
+        super(method, "height lag", detail);
+        this.name = "StaleAnswerError";
+    }
+}
+
+const BY_CODE: Record<number, new (message: string, code: number, method?: string, data?: string) => GatewayError> = {
     [-32001]: UnknownDomainError,
     [-32002]: TagUnavailableError,
     [-32003]: DomainInconsistentError,
@@ -74,16 +115,13 @@ export function mapGatewayError(error: unknown, method: string): unknown {
     const code = (error as { code?: unknown } | null)?.code;
     if (typeof code !== "number") return error;
     const raw = (error as { message?: unknown }).message;
-    const message = raw === undefined ? "gateway error" : bounded(String(raw));
-    const data = (error as { data?: unknown }).data;
+    const message = raw === undefined ? "gateway error" : bounded(String(raw), MESSAGE_LIMIT);
+    const rawData = (error as { data?: unknown }).data;
+    // A reply's data arrives already shown; any other error shows it
+    // here.
+    const data = rawData === undefined ? undefined : typeof rawData === "string" ? bounded(rawData, 1000) : show(rawData);
+    const reason = code === -32006 ? RETRYABLE.get(message) : undefined;
+    if (reason !== undefined) return new SimulationRetryableError(message, code, method, data, reason);
     const Type = BY_CODE[code] ?? GatewayError;
     return new Type(message, code, method, data);
-}
-
-/** The gateway connection broke the protocol or a transport limit: a malformed message, too many requests in flight, or a request that got no answer in time. */
-export class GatewayProtocolError extends Error {
-    constructor(message: string) {
-        super(message);
-        this.name = "GatewayProtocolError";
-    }
 }

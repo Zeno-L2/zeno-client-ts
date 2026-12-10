@@ -58,18 +58,10 @@ function fixedWidth(spec: TypeSpec): number | null {
         case "bytesN":
             return spec.length;
         case "hash":
+        case "assetId":
             return 32;
         case "l1Address":
             return 20;
-        case "tuple": {
-            let sum = 0;
-            for (const element of spec.elements) {
-                const width = fixedWidth(element);
-                if (width === null) return null;
-                sum += width;
-            }
-            return sum;
-        }
         default:
             return null;
     }
@@ -145,8 +137,8 @@ export function parseInterface(json: unknown): ContractInterface {
         fields.forEach((f, j) => {
             if (f.indexed !== true) return;
             const spec = typeOf(f.type as string, `events[${i}].fields[${j}].type`);
-            const ok = spec.kind === "hash" || (spec.kind === "bytesN" && spec.length === 32) || (spec.kind === "uint" && spec.bits === 256);
-            if (!ok) fail(`events[${i}].fields[${j}].type`, "an indexed field must be hash, bytes32 or u256");
+            const ok = spec.kind === "hash" || spec.kind === "assetId" || (spec.kind === "bytesN" && spec.length === 32) || (spec.kind === "uint" && spec.bits === 256);
+            if (!ok) fail(`events[${i}].fields[${j}].type`, "an indexed field must be hash, assetId, bytes32 or u256");
         });
     });
 
@@ -192,6 +184,19 @@ export function parseInterface(json: unknown): ContractInterface {
         const mustHash = variable || width > 30;
         if (s.hashed !== mustHash) fail(`storage[${i}].hashed`, `must be ${mustHash} for this key`);
     });
+
+    const noDuplicate = (list: Record<string, unknown>[], name: string, field: string, lower: boolean) => {
+        const seen = new Set<unknown>();
+        list.forEach((entry, i) => {
+            const key = lower && typeof entry[field] === "string" ? (entry[field] as string).toLowerCase() : entry[field];
+            if (seen.has(key)) fail(`${name}[${i}].${field}`, `duplicate ${field} ${show(key)}`);
+            seen.add(key);
+        });
+    };
+    noDuplicate(methods, "methods", "selector", true);
+    noDuplicate(errors, "errors", "code", false);
+    noDuplicate(storage, "storage", "namespace", true);
+    noDuplicate(events, "events", "name", false);
 
     return json as unknown as ContractInterface;
 }

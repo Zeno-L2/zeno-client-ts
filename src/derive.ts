@@ -28,8 +28,13 @@ export function contractId(deployer: Address, globalInputIndex: bigint, chain: H
     return new Hash(Buffer.from(sha3(deployer.getBytes(), index, chain.getBytes())));
 }
 
+const MAX_LOCAL_KEY_BYTES = 32;
+
 /** `smt_key = SHA3-256(contract_id || local_key)` (SPEC §13.3). */
 export function smtKey(contract: Hash, localKey: Uint8Array): Hash {
+    if (localKey.length > MAX_LOCAL_KEY_BYTES) {
+        throw new ZenoCodecError(`a local state key is ${show(localKey.length)} bytes, above ${MAX_LOCAL_KEY_BYTES}`);
+    }
     return new Hash(Buffer.from(sha3(contract.getBytes(), localKey)));
 }
 

@@ -10,7 +10,7 @@ export class ZenoCodecError extends Error {
 }
 
 const U32_MAX = 0xffffffff;
-const U64_MAX = 0xffffffffffffffffn;
+export const U64_MAX = 0xffffffffffffffffn;
 const U128_MAX = (1n << 128n) - 1n;
 const U256_MAX = (1n << 256n) - 1n;
 const I64_MIN = -(1n << 63n);
@@ -215,7 +215,7 @@ export class ZenoReader {
         if (length > this.remaining) {
             throw new ZenoCodecError(`truncated: need ${show(length)} bytes, have ${show(this.remaining)}`);
         }
-        const out = this.data.slice(this.offset, this.offset + length);
+        const out = Uint8Array.prototype.slice.call(this.data, this.offset, this.offset + length);
         this.offset += length;
         return out;
     }

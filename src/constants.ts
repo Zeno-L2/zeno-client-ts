@@ -1,13 +1,9 @@
-// Input kinds of SPEC §27.5.
+// Input kinds. Kinds 2 to 6 are reserved.
 export const InputKind = {
     CALL_L2: 0,
     DEPOSIT: 1,
-    DEPLOY_CONTRACT_START: 2,
-    DEPLOY_CONTRACT_CHUNK: 3,
-    DEPLOY_CONTRACT_FINALIZE: 4,
-    UPGRADE_CONTRACT: 5,
-    TRANSFER_CONTRACT_OWNERSHIP: 6,
     BUY_STORAGE: 7,
+    CHUNKED_INPUT_FINALIZE: 8,
 } as const;
 
 // Receipt status codes of SPEC §15.
@@ -23,12 +19,33 @@ export const ReceiptStatus = {
     STORAGE_QUOTA_EXCEEDED: 8,
 } as const;
 
-// Codec bounds used when decoding wire structures (SPEC §25.1).
-export const MaxReturnData = 1024 * 4;
-export const MaxExecutionResult = 1024 * 32;
-export const MaxStateValueSize = 1024 * 16;
-export const MaxEventsPerExecution = 64;
-export const MaxEventDataSize = 1024;
-export const MaxTopicsPerEvent = 4;
-export const MaxOutboxPerExecution = 32;
+// The widest value Settlement admits for each runtimeConfig bound. A
+// domain's own config is at or below it.
+export const MaxReturnData = 1024 * 1024;
+export const MaxExecutionResult = 1024 * 1024;
+export const MaxStateValueSize = 1024 * 1024;
+export const MaxEventsPerExecution = 65_535;
+export const MaxEventDataSize = 1024 * 1024;
+export const MaxTopicsPerEvent = 255;
+export const MaxOutboxPerExecution = 255;
+// A protocol constant, not a runtimeConfig bound.
 export const MaxOutboxPayloadSize = 1024 * 8;
+
+// The widest bounds Settlement admits for bundle fields.
+// go-zenon constants.MaxRuntimeValueCeiling
+export const MaxRuntimeValueCeiling = 1024 * 1024;
+// The longest smt-v2 proof: kind 2, 256 levels.
+export const MaxStateProofBytes = 8293;
+// go-zenon constants.MaxChunkData
+export const MaxChunkData = 1024 * 15;
+// go-zenon constants.MaxBatchInputs
+export const MaxBatchInputs = 64;
+
+// The encoding decodeReceipt reads.
+export const ReceiptSize = 263;
+
+// A Settlement domain record's runtimeKind.
+export const RuntimeKind = { WASM: 0, EVM: 1 } as const;
+
+// The form byte of a bundle witness entry.
+export const WitnessForm = { ABSENT: 0, VALUE: 1, LENGTH_AND_HASH: 2 } as const;

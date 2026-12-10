@@ -2,7 +2,8 @@ import { expect } from "chai";
 import { Hash } from "znn-typescript-sdk";
 import type { Client } from "znn-typescript-sdk";
 import { GatewayClient, GatewayVerificationError } from "../../src/index.js";
-import type { BatchSource } from "../../src/index.js";
+import { standIn } from "./settlement.js";
+import type { BatchFn } from "./settlement.js";
 import { call, startReplay } from "./replay.js";
 import type { RecordedCall } from "./replay.js";
 
@@ -25,15 +26,13 @@ async function rejection(promise: Promise<unknown>): Promise<GatewayVerification
 }
 
 const batch = result("getBatch latest");
-const source: BatchSource = async () => ({
+const source: BatchFn = async () => ({
     preStateRoot: Hash.parse(batch.preStateRoot),
     postStateRoot: Hash.parse(batch.postStateRoot),
-    inputRoot: Hash.parse(batch.inputRoot),
     receiptRoot: Hash.parse(batch.receiptRoot),
-    eventRoot: Hash.parse(batch.eventRoot),
     outboxRoot: Hash.parse(batch.outboxRoot),
     daHash: Hash.parse(batch.daHash),
-    isFinalized: false,
+    finalizeAtHeight: 2n ** 64n - 1n,
 });
 
 describe("a malformed gateway result", () => {
@@ -53,13 +52,13 @@ describe("a malformed gateway result", () => {
 
     it("fails getStateAt and getBatch on a null result", async () => {
         await rejection(fake(() => null).getStateAt(1, "00".repeat(32)));
-        await rejection(fake(() => null, { batches: source }).getBatch(1));
+        await rejection(fake(() => null, { settlement: standIn(source, { nextBatchId: 4n }) }).getBatch(1));
     });
 
     it("fails getBatch when a verified batch has a missing or non-string root", async () => {
         for (const root of [undefined, 5, null]) {
             const bad = { ...batch, verified: true, postStateRoot: root };
-            const error = await rejection(fake(() => bad, { batches: source }).getBatch(1));
+            const error = await rejection(fake(() => bad, { settlement: standIn(source, { nextBatchId: 4n }) }).getBatch(1));
             expect(error.check).to.equal("batch commitment");
         }
     });
@@ -122,6 +121,37 @@ describe("a malformed gateway result", () => {
                 expect(error.check).to.equal("path derivation");
                 expect(error.message).to.include("the storage key is not even-length hex");
             }
+        });
+    });
+
+    describe("a hand-built getBatch result", () => {
+        const root = (byte: string) => byte.repeat(32);
+        const built = {
+            domainId: 1, batchId: "4", verified: true, firstInputSeq: "0", lastInputSeq: "1",
+            preStateRoot: root("01"), postStateRoot: root("02"), receiptRoot: root("03"), outboxRoot: root("04"), daHash: root("05"),
+            inputs: [],
+        };
+        const entry = {
+            preStateRoot: Hash.parse(built.preStateRoot), postStateRoot: Hash.parse(built.postStateRoot),
+            receiptRoot: Hash.parse(built.receiptRoot), outboxRoot: Hash.parse(built.outboxRoot), daHash: Hash.parse(built.daHash),
+            finalizeAtHeight: 2n ** 64n - 1n,
+        };
+        const batches: BatchFn = async () => entry;
+
+        it("passes a batch without inputRoot and eventRoot that matches Settlement", async () => {
+            const got = await fake(() => built, { settlement: standIn(batches, { nextBatchId: 5n }) }).getBatch(1);
+            expect(got.check.rootChecked).to.equal(true);
+        });
+
+        it("ignores stale inputRoot and eventRoot members", async () => {
+            const got = await fake(() => ({ ...built, inputRoot: root("aa"), eventRoot: root("bb") }), { settlement: standIn(batches, { nextBatchId: 5n }) }).getBatch(1);
+            expect(got.check.rootChecked).to.equal(true);
+        });
+
+        it("fails a receiptRoot that differs from Settlement's", async () => {
+            const error = await rejection(fake(() => ({ ...built, receiptRoot: root("ff") }), { settlement: standIn(batches, { nextBatchId: 5n }) }).getBatch(1));
+            expect(error.check).to.equal("batch commitment");
+            expect(error.message).to.match(/receiptRoot/);
         });
     });
 });

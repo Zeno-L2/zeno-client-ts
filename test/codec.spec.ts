@@ -131,9 +131,52 @@ describe("settlement codec", () => {
         }
     });
 
+    it("encodes a ChunkedInputFinalize input as go-zenon's ChunkedInputRecord.InputEncoding", () => {
+        // Vector of go-zenon TestChunkedInputRecord_InputEncoding.
+        const fill = (n: number) => Hash.parse(n.toString(16).padStart(2, "0").repeat(32));
+        const bytes = encodeInput(fill(0x24), {
+            kind: InputKind.CHUNKED_INPUT_FINALIZE,
+            targetContract: fill(0x25),
+            plasmaLimit: 100n,
+            payloadHash: fill(0x26),
+            totalSize: 4096n,
+            chunksHash: fill(0x27),
+        });
+        expect(bytes.length).to.equal(145);
+        expect(Buffer.from(bytes).toString("hex")).to.equal(
+            "08" + "24".repeat(32) + "25".repeat(32) + "0000000000000064" + "26".repeat(32) + "0000000000001000" + "27".repeat(32),
+        );
+
+        const max = (1n << 64n) - 1n;
+        const edge = encodeInput(fill(0xff), {
+            kind: InputKind.CHUNKED_INPUT_FINALIZE,
+            targetContract: fill(0xff),
+            plasmaLimit: max,
+            payloadHash: fill(0xff),
+            totalSize: max,
+            chunksHash: fill(0xff),
+        });
+        expect(Buffer.from(edge).toString("hex")).to.equal("08" + "ff".repeat(144));
+        expect(() => encodeInput(fill(0xff), {
+            kind: InputKind.CHUNKED_INPUT_FINALIZE,
+            targetContract: fill(0xff),
+            plasmaLimit: max + 1n,
+            payloadHash: fill(0xff),
+            totalSize: 0n,
+            chunksHash: fill(0xff),
+        })).to.throw(ZenoCodecError, "u64 out of range");
+    });
+
     it("refuses a non-integer caller number in an encoded input as a codec error", () => {
         const hash = Hash.parse("00".repeat(32));
         const input = { kind: InputKind.BUY_STORAGE, contractId: hash, bytes: NaN as unknown as bigint } as const;
         expect(() => encodeInput(hash, input)).to.throw(ZenoCodecError, "u64 out of range: NaN");
+    });
+
+    it("encodes no reserved input kind", () => {
+        const source = new Hash(Buffer.alloc(32, 1));
+        for (const kind of [2, 3, 4, 5, 6]) {
+            expect(() => encodeInput(source, { kind } as never), String(kind)).to.throw(ZenoCodecError, /has no canonical encoding/);
+        }
     });
 });

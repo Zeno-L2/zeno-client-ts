@@ -1,0 +1,153 @@
+{
+  "interface_version": 1,
+  "encoding": "zeno-selector-v1",
+  "code_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "methods": [
+    {
+      "name": "touch",
+      "selector": "eb13e542",
+      "payable": false,
+      "readonly": false,
+      "inputs": [],
+      "outputs": []
+    }
+  ],
+  "on_deposit": null,
+  "events": [],
+  "errors": [
+    {
+      "code": -1,
+      "name": "MalformedPayload",
+      "fields": [],
+      "description": "a non-empty payload is shorter than a selector, or its arguments do not decode or do not fill the method's exact length"
+    },
+    {
+      "code": -2,
+      "name": "UnknownSelector",
+      "fields": [],
+      "description": "no method has the payload's selector"
+    },
+    {
+      "code": -3,
+      "name": "NoDepositHandler",
+      "fields": [],
+      "description": "an empty payload reached a contract with no deposit handler"
+    },
+    {
+      "code": -4,
+      "name": "CapExceeded",
+      "fields": [],
+      "description": "an item added to the effects would break a §25.1 cap, or does not fit the effects arena or the output buffer"
+    },
+    {
+      "code": -5,
+      "name": "ClaimAboveDeposit",
+      "fields": [],
+      "description": "claim_deposit(x) with x above the claimable amount"
+    },
+    {
+      "code": -6,
+      "name": "StoredValueDecode",
+      "fields": [],
+      "description": "a stored value fails to decode"
+    },
+    {
+      "code": -8,
+      "name": "Panic",
+      "fields": [],
+      "description": "the module panicked"
+    },
+    {
+      "code": -9,
+      "name": "InvalidRecipient",
+      "fields": [],
+      "description": "withdraw() to an L1 address that is not a user address"
+    }
+  ],
+  "storage": [
+    {
+      "name": "key_29",
+      "kind": "map",
+      "namespace": "0x01",
+      "key": [
+        {
+          "name": "a",
+          "type": "l1Address"
+        },
+        {
+          "name": "b",
+          "type": "u64"
+        },
+        {
+          "name": "c",
+          "type": "u8"
+        }
+      ],
+      "hashed": false,
+      "value": "u8"
+    },
+    {
+      "name": "key_30",
+      "kind": "map",
+      "namespace": "0x02",
+      "key": [
+        {
+          "name": "a",
+          "type": "l1Address"
+        },
+        {
+          "name": "b",
+          "type": "u64"
+        },
+        {
+          "name": "c",
+          "type": "u16"
+        }
+      ],
+      "hashed": false,
+      "value": "u8"
+    },
+    {
+      "name": "key_31",
+      "kind": "map",
+      "namespace": "0x03",
+      "key": [
+        {
+          "name": "a",
+          "type": "l1Address"
+        },
+        {
+          "name": "b",
+          "type": "u64"
+        },
+        {
+          "name": "c",
+          "type": "u16"
+        },
+        {
+          "name": "d",
+          "type": "u8"
+        }
+      ],
+      "hashed": true,
+      "value": "u8"
+    },
+    {
+      "name": "key_32",
+      "kind": "map",
+      "namespace": "0x04",
+      "key": [
+        {
+          "name": "a",
+          "type": "u128"
+        },
+        {
+          "name": "b",
+          "type": "u128"
+        }
+      ],
+      "hashed": true,
+      "value": "u8"
+    }
+  ]
+}
