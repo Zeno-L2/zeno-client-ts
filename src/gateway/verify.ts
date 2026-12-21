@@ -164,8 +164,10 @@ export class BatchRootCache {
         if (typeof entry.finalizeAtHeight !== "bigint") {
             throw new TypeError("Settlement's batch entry has no finalizeAtHeight");
         }
-        this.entries.set(key, entry);
-        return { ...entry, isFinalized: BigInt(height) >= entry.finalizeAtHeight };
+        const isFinalized = BigInt(height) >= entry.finalizeAtHeight;
+        if (isFinalized) this.entries.set(key, entry);
+        else this.entries.delete(key);
+        return { ...entry, isFinalized };
     }
 }
 
