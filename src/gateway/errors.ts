@@ -17,6 +17,10 @@ export class UnknownDomainError extends GatewayError {}
 /** The tag is not served: `pending` from a remote gateway, or state older than `finalized`. */
 export class TagUnavailableError extends GatewayError {}
 export class DomainInconsistentError extends GatewayError {}
+/**
+ * An unknown id, or a tag no batch has reached. The client throws it
+ * itself for `latest` while Settlement holds no batch for the domain.
+ */
 export class NotFoundError extends GatewayError {}
 export class UnknownViewError extends GatewayError {}
 export class SimulationUnavailableError extends GatewayError {}

@@ -1682,9 +1682,13 @@ describe("an answer bound to the request", () => {
                     expect(r.replay.requests.at(-1)?.params.at(-1)).to.equal(LATEST.toString());
                 }));
 
-            it("fails before any request when Settlement holds no batch for latest", () =>
+            it("throws NotFoundError before any request while Settlement holds no batch for latest", () =>
                 run([], book({}, { nextBatchId: 0n }), async (client, r) => {
-                    await failure(invoke(kind, client, 1), "batch binding");
+                    for (const tag of [undefined, "latest"] as const) {
+                        const error: unknown = await invoke(kind, client, 1, tag).catch((e: unknown) => e);
+                        expect(error).to.be.instanceOf(NotFoundError);
+                        expect(error).to.include({ code: -32004, message: "Settlement holds no batch for domain 1 yet" });
+                    }
                     expect(r.replay.requests).to.have.length(0);
                 }));
 
