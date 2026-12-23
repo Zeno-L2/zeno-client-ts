@@ -8,7 +8,7 @@ import { pathDerivationFor } from "../runtime/registry.js";
 import type { PathDerivation } from "../runtime/registry.js";
 import { ContractsProfile, contractsProfile } from "./contracts.js";
 import { GatewayVerificationError, SimulationRetryableError, mapGatewayError } from "./errors.js";
-import { DEFAULT_MAX_RESPONSE_SIZE, DEFAULT_TIMEOUT_MS, HttpClient } from "./http.js";
+import { DEFAULT_MAX_RESPONSE_SIZE, DEFAULT_TIMEOUT_MS, HttpClient, partsOf } from "./http.js";
 import { GatewaySocket } from "./ws.js";
 import { decodeU64s } from "./wire.js";
 import { BatchRootCache, checkBatch, checkBundle, checkOutboxProof, checkPage, checkReceipt, checkReceiptProof, checkRoot, eventMatches, expectBatch, fromHex, inputMatches, normalizeHash, outboxMatches, parseHash, requireProofsFor, requireRecord, settlementEntryFor, toHex, unverifiedOf, verifyProofs } from "./verify.js";
@@ -132,6 +132,8 @@ export class GatewayClient {
         const maxResponseSize = options.maxResponseSize ?? DEFAULT_MAX_RESPONSE_SIZE;
         const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
         if (/^https?:/i.test(url)) {
+            const parts = partsOf(url);
+            if (parts?.username || parts?.password) throw new TypeError("the gateway URL holds a user name or password, which fetch does not accept");
             return new GatewayClient(new HttpClient(url, maxResponseSize, undefined, timeoutMs), { settlement: options.settlement, sends: options.sends });
         }
         if (/^wss?:/i.test(url)) {

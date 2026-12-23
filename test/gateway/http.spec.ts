@@ -1,7 +1,15 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect } from "chai";
-import { GatewayClient, GatewayProtocolError, GatewayVerificationError, ResponseSizeError } from "../../src/index.js";
+import {
+    GatewayBusyError,
+    GatewayClient,
+    GatewayProtocolError,
+    GatewayUnreachableError,
+    GatewayVerificationError,
+    NotFoundError,
+    ResponseSizeError,
+} from "../../src/index.js";
 import { HttpClient } from "../../src/gateway/http.js";
 
 const LIMIT = 10_000;
@@ -269,6 +277,151 @@ describe("the gateway HTTP reply binding", () => {
         expect(error.message.length).to.equal(512);
         expect(error.message.endsWith("...")).to.equal(true);
         expect(error.data).to.equal('{"a":1}');
+    });
+});
+
+describe("the gateway HTTP transport against a busy gateway", () => {
+    const fail = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error as Error);
+    const busy = () => new Response("too many requests in flight\n", { status: 503 });
+    const ok = (id: number) => new Response(JSON.stringify({ jsonrpc: "2.0", id, result: "answer" }));
+
+    /** A client whose attempts are answered by `answers` in turn, the last one repeated, and the ids it sent. */
+    function against(answers: ((id: number) => Response)[], waits = [1, 1, 1], timeoutMs = 5_000) {
+        const ids: number[] = [];
+        const client = new HttpClient("http://gateway", LIMIT, async (_url, init) => {
+            init.signal.throwIfAborted();
+            const { id } = JSON.parse(init.body) as { id: number };
+            ids.push(id);
+            return answers[Math.min(ids.length, answers.length) - 1](id);
+        }, timeoutMs, waits);
+        return { client, ids };
+    }
+
+    it("sends a request again that was turned away", async () => {
+        const { client, ids } = against([busy, busy, ok]);
+        expect(await client.sendRequest("zeno_getHead", [1])).to.equal("answer");
+        expect(ids).to.deep.equal([1, 2, 3]);
+    });
+
+    it("gives up with a typed error once every wait is used", async () => {
+        const { client, ids } = against([busy]);
+        const error = await fail(client.sendRequest("zeno_getHead", [1]));
+        expect(error).to.be.instanceOf(GatewayBusyError);
+        expect(error).to.be.instanceOf(GatewayProtocolError);
+        expect(error!.message).to.equal("zeno_getHead: the gateway is serving too many requests at once; retry later");
+        expect(ids).to.have.length(4);
+    });
+
+    it("sends any other failure only once", async () => {
+        const failures: [(id: number) => Response, new (...args: never[]) => Error][] = [
+            [() => new Response("the gateway is shutting down", { status: 503 }), GatewayProtocolError],
+            [() => new Response("too many requests in flight", { status: 200 }), GatewayProtocolError],
+            [(id) => new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32004, message: "no such send" } })), Error],
+        ];
+        for (const [answer, type] of failures) {
+            const { client, ids } = against([answer, ok]);
+            const error = await fail(client.sendRequest("zeno_getReceipt", ["00"]));
+            expect(error).to.be.instanceOf(type);
+            expect(error).to.not.be.instanceOf(GatewayBusyError);
+            expect(ids).to.have.length(1);
+        }
+    });
+
+    it("ends the wait with the request's time limit", async () => {
+        const { client, ids } = against([busy], [60_000], 30);
+        const error = await fail(client.sendRequest("zeno_getHead", [1]));
+        expect(error!.message).to.equal("zeno_getHead: the gateway did not answer within 30 ms");
+        expect(ids).to.have.length(1);
+    });
+
+    it("answers a burst of reads from a gateway that serves few at once", async () => {
+        const LIMIT_AT_ONCE = 4;
+        let running = 0;
+        let turnedAway = 0;
+        const server = createServer((req, res) => {
+            if (running >= LIMIT_AT_ONCE) {
+                turnedAway++;
+                req.resume();
+                res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" }).end("too many requests in flight\n");
+                return;
+            }
+            running++;
+            let body = "";
+            req.on("data", (chunk) => (body += chunk));
+            req.on("end", () =>
+                setTimeout(() => {
+                    running--;
+                    const { id } = JSON.parse(body) as { id: number };
+                    res.end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32004, message: "no batch has reached the tag" } }));
+                }, 5)
+            );
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        try {
+            const client = await GatewayClient.connect(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+            const errors = await Promise.all(Array.from({ length: 20 }, () => fail(client.getBatch(1, "latest"))));
+            expect(turnedAway).to.be.greaterThan(0);
+            for (const error of errors) expect(error).to.be.instanceOf(NotFoundError);
+        } finally {
+            server.closeAllConnections();
+            await new Promise((resolve) => server.close(resolve));
+        }
+    });
+});
+
+describe("a gateway that gives no HTTP answer", () => {
+    const fail = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error as Error);
+
+    it("is named with the reason when nothing listens there", async () => {
+        const server = createServer();
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const { port } = server.address() as AddressInfo;
+        await new Promise((resolve) => server.close(resolve));
+        const error = await fail((await GatewayClient.connect(`http://127.0.0.1:${port}`)).getHead(1));
+        expect(error).to.be.instanceOf(GatewayUnreachableError);
+        expect(error).to.be.instanceOf(GatewayProtocolError);
+        expect(error!.message).to.equal(`the gateway at http://127.0.0.1:${port} could not be reached (ECONNREFUSED)`);
+    });
+
+    it("is named by its origin alone, with a browser's own text, and asked only once", async () => {
+        let asked = 0;
+        const client = new HttpClient("https://user:secret@gateway.example:8443/path?token=secret", LIMIT, async () => {
+            asked++;
+            throw new TypeError("Failed to fetch");
+        });
+        const error = await fail(client.sendRequest("zeno_getHead", [1]));
+        expect(error!.message).to.equal("the gateway at https://gateway.example:8443 could not be reached (Failed to fetch)");
+        expect((error as GatewayUnreachableError).origin).to.equal("https://gateway.example:8443");
+        expect(asked).to.equal(1);
+    });
+
+    it("is named by its origin where the reason repeats the URL", async () => {
+        // The second form is the one a URL parser gives back.
+        for (const form of ["https://Gateway.example/a b?token=secret", "https://gateway.example/a%20b?token=secret"]) {
+            const client = new HttpClient("https://Gateway.example/a b?token=secret", LIMIT, async () => {
+                throw new TypeError(`cannot fetch ${form}, see ${form}`);
+            });
+            const error = await fail(client.sendRequest("zeno_getHead", [1]));
+            expect(error!.message).to.equal(
+                "the gateway at https://gateway.example could not be reached (cannot fetch https://gateway.example, see https://gateway.example)"
+            );
+        }
+    });
+
+    it("is not asked over a URL with a user name or password, which fetch refuses", async () => {
+        for (const url of ["http://user:secret@gateway.example/?token=secret", "https://user@gateway.example", "http://:secret@gateway.example"]) {
+            const error = await fail(GatewayClient.connect(url));
+            expect(error).to.be.instanceOf(TypeError);
+            expect(error!.message).to.equal("the gateway URL holds a user name or password, which fetch does not accept");
+        }
+    });
+
+    it("is not blamed for a request that ran into its own time limit", async () => {
+        const never: ConstructorParameters<typeof HttpClient>[2] = (_url, init) =>
+            new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new TypeError("Failed to fetch"))));
+        const error = await fail(new HttpClient("http://gateway", LIMIT, never, 20).sendRequest("zeno_getHead", [1]));
+        expect(error).to.not.be.instanceOf(GatewayUnreachableError);
+        expect(error!.message).to.equal("zeno_getHead: the gateway did not answer within 20 ms");
     });
 });
 

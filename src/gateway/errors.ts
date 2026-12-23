@@ -74,6 +74,30 @@ export class GatewayProtocolError extends Error {
     }
 }
 
+/**
+ * A request got no HTTP answer at all: the gateway is down, its URL is
+ * wrong, or the browser refused the answer because the gateway does not
+ * allow the page's origin. A browser does not tell these apart.
+ */
+export class GatewayUnreachableError extends GatewayProtocolError {
+    constructor(readonly origin: string, reason: string) {
+        super(`the gateway at ${origin} could not be reached (${reason})`);
+        this.name = "GatewayUnreachableError";
+    }
+}
+
+/**
+ * The gateway was serving as many requests at once as it allows, and
+ * turned this one away without running it, each time it was sent. Retry
+ * later.
+ */
+export class GatewayBusyError extends GatewayProtocolError {
+    constructor(readonly method: string) {
+        super(`${method}: the gateway is serving too many requests at once; retry later`);
+        this.name = "GatewayBusyError";
+    }
+}
+
 /** A gateway response is larger than the response size limit. The transport stops reading once the limit is passed. */
 export class ResponseSizeError extends GatewayProtocolError {
     constructor(readonly method: string, readonly limit: number) {
