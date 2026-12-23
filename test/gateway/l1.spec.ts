@@ -237,6 +237,74 @@ describe("nodeSettlementSource", () => {
         expect(thrown).to.be.instanceOf(settlement.SettlementProofError);
         expect((thrown as Error).message).to.match(/proof root does not match/);
     });
+
+    describe("the header all reads of an answer share", () => {
+        /** The momentum at `height` with `root`, as the node names and serves it. */
+        const momentumAt = (height: number, root: Hash) => {
+            const bound = MomentumHeader.fromJson({ ...header.toJson(), height, stateRoot: root.toString() });
+            bound.hash = bound.computeHash();
+            return { header: bound, named: { ...momentum, height, hash: bound.hash.toString() } };
+        };
+        const short = { "ledger.getFrontierMomentum": "frontier", "ledger.getMomentumHeaders": "header", "ledger.getProof": "proof" } as const;
+
+        /** A node at `at.momentum` whose proofs name the root of that momentum. */
+        const serve = (at: { momentum: ReturnType<typeof momentumAt>; down?: boolean }) => {
+            const { ledger, calls } = ledgerOf({
+                "ledger.getFrontierMomentum": () => at.momentum.named,
+                "ledger.getMomentumHeaders": () => {
+                    if (at.down) throw new Error("socket closed");
+                    return headerList(at.momentum.header);
+                },
+                "ledger.getProof": () => ({ value: null, proof: "", root: at.momentum.header.stateRoot.toString() }),
+            });
+            const source = nodeSettlementSource(ledger);
+            /** What the reads for one answer ask the node, and why the empty proof fails. */
+            const answer = async () => {
+                calls.length = 0;
+                const failures: string[] = [];
+                const keep = (error: unknown) => void failures.push((error as Error).message);
+                const height = await source.height();
+                await source.nextBatchId(1, height).catch(keep);
+                await source.batch(1, 0n, height).catch(keep);
+                return { asked: calls.map((c) => short[c as keyof typeof short]), failures };
+            };
+            return { source, answer };
+        };
+        // The root check comes first, so this names a proof that passed it.
+        const EMPTY = "proof is 0 bytes, shorter than the 33-byte header";
+        const unproven = [EMPTY, EMPTY];
+
+        it("is asked for once in a momentum, and again in the next", async () => {
+            const at = { momentum: momentumAt(10, h(0x13)) };
+            const { answer } = serve(at);
+            expect(await answer()).to.deep.equal({ asked: ["frontier", "header", "proof", "proof"], failures: unproven });
+            expect(await answer()).to.deep.equal({ asked: ["frontier", "proof", "proof"], failures: unproven });
+            at.momentum = momentumAt(11, h(0x14));
+            expect(await answer()).to.deep.equal({ asked: ["frontier", "header", "proof", "proof"], failures: unproven });
+        });
+
+        it("is asked for again when the node replaces the momentum at that height", async () => {
+            const at = { momentum: momentumAt(10, h(0x13)) };
+            const { answer } = serve(at);
+            await answer();
+            at.momentum = momentumAt(10, h(0x15));
+            expect(await answer()).to.deep.equal({ asked: ["frontier", "header", "proof", "proof"], failures: unproven });
+        });
+
+        it("is that of the height a read names, and a failed request keeps none", async () => {
+            const at: Parameters<typeof serve>[0] = { momentum: momentumAt(10, h(0x13)) };
+            const { source, answer } = serve(at);
+            await answer();
+            let thrown: unknown;
+            at.momentum = momentumAt(9, h(0x12));
+            at.down = true;
+            await source.batch(1, 0n, 9).catch((error: unknown) => (thrown = error));
+            expect((thrown as Error).message).to.equal("socket closed");
+            at.down = false;
+            await source.batch(1, 0n, 9).catch((error: unknown) => (thrown = error));
+            expect((thrown as Error).message).to.equal(EMPTY);
+        });
+    });
 });
 
 describe("nodeSendSource", () => {

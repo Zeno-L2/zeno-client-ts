@@ -58,6 +58,25 @@ export function settlementSourceOf(
 }
 
 /**
+ * A `NodeHeaderSource` that keeps the header it bound last. All reads
+ * for one answer are at one height, and each would ask the node for
+ * that height's header again. A frontier whose hash differs from the
+ * kept header's is bound anew, so a replaced momentum is not kept.
+ */
+function keepingHeader(ledger: LedgerApi): state.MomentumHeaderSource {
+    const node = new state.NodeHeaderSource(ledger);
+    let last: state.BoundHeader | null = null;
+    const bind = async (height: number) => (last = await node.headerAt(height));
+    return {
+        headerAt: async (height) => (last?.header.height === height ? last : bind(height)),
+        latest: async () => {
+            const { height, hash } = await ledger.getFrontierMomentum();
+            return last?.header.height === height && last.header.hash.toString() === hash.toString() ? last : bind(height);
+        },
+    };
+}
+
+/**
  * Reads Settlement through `ledger`, each value proven against the
  * momentum `headers` binds. With the default header source that is the
  * momentum the node names, its hash recomputed, with no finality. With
@@ -65,7 +84,7 @@ export function settlementSourceOf(
  */
 export function nodeSettlementSource(
     ledger: LedgerApi,
-    headers: state.MomentumHeaderSource = new state.NodeHeaderSource(ledger)
+    headers: state.MomentumHeaderSource = keepingHeader(ledger)
 ): SettlementSource {
     return settlementSourceOf(headers, new settlement.SettlementStorage(ledger, headers));
 }
