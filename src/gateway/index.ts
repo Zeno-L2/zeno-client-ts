@@ -14,6 +14,7 @@ export {
     UnsupportedProfileError,
     UnsupportedEncodingError,
     GatewayVerificationError,
+    GatewayBusyError,
     ResponseSizeError,
     StaleAnswerError,
     GatewayProtocolError,

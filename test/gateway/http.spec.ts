@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect } from "chai";
-import { GatewayClient, GatewayProtocolError, GatewayVerificationError, ResponseSizeError } from "../../src/index.js";
+import { GatewayBusyError, GatewayClient, GatewayProtocolError, GatewayVerificationError, NotFoundError, ResponseSizeError } from "../../src/index.js";
 import { HttpClient } from "../../src/gateway/http.js";
 
 const LIMIT = 10_000;
@@ -269,6 +269,95 @@ describe("the gateway HTTP reply binding", () => {
         expect(error.message.length).to.equal(512);
         expect(error.message.endsWith("...")).to.equal(true);
         expect(error.data).to.equal('{"a":1}');
+    });
+});
+
+describe("the gateway HTTP transport against a busy gateway", () => {
+    const fail = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error as Error);
+    const busy = () => new Response("too many requests in flight\n", { status: 503 });
+    const ok = (id: number) => new Response(JSON.stringify({ jsonrpc: "2.0", id, result: "answer" }));
+
+    /** A client whose attempts are answered by `answers` in turn, the last one repeated, and the ids it sent. */
+    function against(answers: ((id: number) => Response)[], waits = [1, 1, 1], timeoutMs = 5_000) {
+        const ids: number[] = [];
+        const client = new HttpClient("http://gateway", LIMIT, async (_url, init) => {
+            init.signal.throwIfAborted();
+            const { id } = JSON.parse(init.body) as { id: number };
+            ids.push(id);
+            return answers[Math.min(ids.length, answers.length) - 1](id);
+        }, timeoutMs, waits);
+        return { client, ids };
+    }
+
+    it("sends a request again that was turned away", async () => {
+        const { client, ids } = against([busy, busy, ok]);
+        expect(await client.sendRequest("zeno_getHead", [1])).to.equal("answer");
+        expect(ids).to.deep.equal([1, 2, 3]);
+    });
+
+    it("gives up with a typed error once every wait is used", async () => {
+        const { client, ids } = against([busy]);
+        const error = await fail(client.sendRequest("zeno_getHead", [1]));
+        expect(error).to.be.instanceOf(GatewayBusyError);
+        expect(error).to.be.instanceOf(GatewayProtocolError);
+        expect(error!.message).to.equal("zeno_getHead: the gateway is serving too many requests at once; retry later");
+        expect(ids).to.have.length(4);
+    });
+
+    it("sends any other failure only once", async () => {
+        const failures: [(id: number) => Response, new (...args: never[]) => Error][] = [
+            [() => new Response("the gateway is shutting down", { status: 503 }), GatewayProtocolError],
+            [() => new Response("too many requests in flight", { status: 200 }), GatewayProtocolError],
+            [(id) => new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32004, message: "no such send" } })), Error],
+        ];
+        for (const [answer, type] of failures) {
+            const { client, ids } = against([answer, ok]);
+            const error = await fail(client.sendRequest("zeno_getReceipt", ["00"]));
+            expect(error).to.be.instanceOf(type);
+            expect(error).to.not.be.instanceOf(GatewayBusyError);
+            expect(ids).to.have.length(1);
+        }
+    });
+
+    it("ends the wait with the request's time limit", async () => {
+        const { client, ids } = against([busy], [60_000], 30);
+        const error = await fail(client.sendRequest("zeno_getHead", [1]));
+        expect(error!.message).to.equal("zeno_getHead: the gateway did not answer within 30 ms");
+        expect(ids).to.have.length(1);
+    });
+
+    it("answers a burst of reads from a gateway that serves few at once", async () => {
+        const LIMIT_AT_ONCE = 4;
+        let running = 0;
+        let turnedAway = 0;
+        const server = createServer((req, res) => {
+            if (running >= LIMIT_AT_ONCE) {
+                turnedAway++;
+                req.resume();
+                res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" }).end("too many requests in flight\n");
+                return;
+            }
+            running++;
+            let body = "";
+            req.on("data", (chunk) => (body += chunk));
+            req.on("end", () =>
+                setTimeout(() => {
+                    running--;
+                    const { id } = JSON.parse(body) as { id: number };
+                    res.end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32004, message: "no batch has reached the tag" } }));
+                }, 5)
+            );
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        try {
+            const client = await GatewayClient.connect(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+            const errors = await Promise.all(Array.from({ length: 20 }, () => fail(client.getBatch(1, "latest"))));
+            expect(turnedAway).to.be.greaterThan(0);
+            for (const error of errors) expect(error).to.be.instanceOf(NotFoundError);
+        } finally {
+            server.closeAllConnections();
+            await new Promise((resolve) => server.close(resolve));
+        }
     });
 });
 
