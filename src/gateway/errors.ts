@@ -75,6 +75,18 @@ export class GatewayProtocolError extends Error {
 }
 
 /**
+ * A request got no HTTP answer at all: the gateway is down, its URL is
+ * wrong, or the browser refused the answer because the gateway does not
+ * allow the page's origin. A browser does not tell these apart.
+ */
+export class GatewayUnreachableError extends GatewayProtocolError {
+    constructor(readonly origin: string, reason: string) {
+        super(`the gateway at ${origin} could not be reached (${reason})`);
+        this.name = "GatewayUnreachableError";
+    }
+}
+
+/**
  * The gateway was serving as many requests at once as it allows, and
  * turned this one away without running it, each time it was sent. Retry
  * later.

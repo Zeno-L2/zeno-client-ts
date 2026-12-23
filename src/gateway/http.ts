@@ -1,5 +1,6 @@
 import type { Client } from "znn-typescript-sdk";
-import { GatewayBusyError, GatewayProtocolError, ResponseSizeError } from "./errors.js";
+import { MESSAGE_LIMIT, bounded } from "../format.js";
+import { GatewayBusyError, GatewayProtocolError, GatewayUnreachableError, ResponseSizeError } from "./errors.js";
 import { checkMaxSize, checkTimeout } from "./limits.js";
 import { replyError } from "./reply.js";
 
@@ -67,12 +68,16 @@ export class HttpClient implements Client {
 
     private async exchange(method: string, parameters: unknown[], abort: AbortController): Promise<unknown> {
         const id = this.nextId++;
-        const response = await this.fetchImpl(this.url, {
+        const init = {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ jsonrpc: "2.0", id, method, params: parameters }),
             signal: abort.signal,
-            redirect: "error",
+            redirect: "error" as const,
+        };
+        const response = await this.fetchImpl(this.url, init).catch((error: unknown) => {
+            // sendRequest names the time limit instead when that ended the request.
+            throw new GatewayUnreachableError(originOf(this.url), reasonOf(error));
         });
         const text = await this.readBounded(method, response, abort);
         if (response.status === 503 && text.trim() === BUSY) throw new GatewayBusyError(method);
@@ -127,6 +132,21 @@ export class HttpClient implements Client {
         }
         return new TextDecoder().decode(bytes);
     }
+}
+
+/** The scheme, host and port of `url`: its path or user info may hold a secret. */
+function originOf(url: string): string {
+    try {
+        return new URL(url).origin;
+    } catch {
+        return "its URL";
+    }
+}
+
+/** Why a fetch failed. Node names the cause, a browser gives only its own text. */
+function reasonOf(error: unknown): string {
+    const { message, cause } = (error ?? {}) as { message?: unknown; cause?: { code?: unknown; message?: unknown } };
+    return bounded(String(cause?.code ?? cause?.message ?? message ?? "no reason given"), MESSAGE_LIMIT);
 }
 
 /** Waits `ms`. Rejects at once when `signal` aborts. */

@@ -1,7 +1,15 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect } from "chai";
-import { GatewayBusyError, GatewayClient, GatewayProtocolError, GatewayVerificationError, NotFoundError, ResponseSizeError } from "../../src/index.js";
+import {
+    GatewayBusyError,
+    GatewayClient,
+    GatewayProtocolError,
+    GatewayUnreachableError,
+    GatewayVerificationError,
+    NotFoundError,
+    ResponseSizeError,
+} from "../../src/index.js";
 import { HttpClient } from "../../src/gateway/http.js";
 
 const LIMIT = 10_000;
@@ -358,6 +366,41 @@ describe("the gateway HTTP transport against a busy gateway", () => {
             server.closeAllConnections();
             await new Promise((resolve) => server.close(resolve));
         }
+    });
+});
+
+describe("a gateway that gives no HTTP answer", () => {
+    const fail = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error as Error);
+
+    it("is named with the reason when nothing listens there", async () => {
+        const server = createServer();
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const { port } = server.address() as AddressInfo;
+        await new Promise((resolve) => server.close(resolve));
+        const error = await fail((await GatewayClient.connect(`http://127.0.0.1:${port}`)).getHead(1));
+        expect(error).to.be.instanceOf(GatewayUnreachableError);
+        expect(error).to.be.instanceOf(GatewayProtocolError);
+        expect(error!.message).to.equal(`the gateway at http://127.0.0.1:${port} could not be reached (ECONNREFUSED)`);
+    });
+
+    it("is named by its origin alone, with a browser's own text, and asked only once", async () => {
+        let asked = 0;
+        const client = new HttpClient("https://user:secret@gateway.example:8443/path?token=secret", LIMIT, async () => {
+            asked++;
+            throw new TypeError("Failed to fetch");
+        });
+        const error = await fail(client.sendRequest("zeno_getHead", [1]));
+        expect(error!.message).to.equal("the gateway at https://gateway.example:8443 could not be reached (Failed to fetch)");
+        expect((error as GatewayUnreachableError).origin).to.equal("https://gateway.example:8443");
+        expect(asked).to.equal(1);
+    });
+
+    it("is not blamed for a request that ran into its own time limit", async () => {
+        const never: ConstructorParameters<typeof HttpClient>[2] = (_url, init) =>
+            new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new TypeError("Failed to fetch"))));
+        const error = await fail(new HttpClient("http://gateway", LIMIT, never, 20).sendRequest("zeno_getHead", [1]));
+        expect(error).to.not.be.instanceOf(GatewayUnreachableError);
+        expect(error!.message).to.equal("zeno_getHead: the gateway did not answer within 20 ms");
     });
 });
 
