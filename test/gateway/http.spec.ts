@@ -395,6 +395,27 @@ describe("a gateway that gives no HTTP answer", () => {
         expect(asked).to.equal(1);
     });
 
+    it("is named by its origin where the reason repeats the URL", async () => {
+        // The second form is the one a URL parser gives back.
+        for (const form of ["https://Gateway.example/a b?token=secret", "https://gateway.example/a%20b?token=secret"]) {
+            const client = new HttpClient("https://Gateway.example/a b?token=secret", LIMIT, async () => {
+                throw new TypeError(`cannot fetch ${form}, see ${form}`);
+            });
+            const error = await fail(client.sendRequest("zeno_getHead", [1]));
+            expect(error!.message).to.equal(
+                "the gateway at https://gateway.example could not be reached (cannot fetch https://gateway.example, see https://gateway.example)"
+            );
+        }
+    });
+
+    it("is not asked over a URL with a user name or password, which fetch refuses", async () => {
+        for (const url of ["http://user:secret@gateway.example/?token=secret", "https://user@gateway.example", "http://:secret@gateway.example"]) {
+            const error = await fail(GatewayClient.connect(url));
+            expect(error).to.be.instanceOf(TypeError);
+            expect(error!.message).to.equal("the gateway URL holds a user name or password, which fetch does not accept");
+        }
+    });
+
     it("is not blamed for a request that ran into its own time limit", async () => {
         const never: ConstructorParameters<typeof HttpClient>[2] = (_url, init) =>
             new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new TypeError("Failed to fetch"))));

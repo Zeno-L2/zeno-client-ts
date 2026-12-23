@@ -77,7 +77,7 @@ export class HttpClient implements Client {
         };
         const response = await this.fetchImpl(this.url, init).catch((error: unknown) => {
             // sendRequest names the time limit instead when that ended the request.
-            throw new GatewayUnreachableError(originOf(this.url), reasonOf(error));
+            throw new GatewayUnreachableError(originOf(this.url), reasonOf(error, this.url));
         });
         const text = await this.readBounded(method, response, abort);
         if (response.status === 503 && text.trim() === BUSY) throw new GatewayBusyError(method);
@@ -134,19 +134,28 @@ export class HttpClient implements Client {
     }
 }
 
-/** The scheme, host and port of `url`: its path or user info may hold a secret. */
-function originOf(url: string): string {
+/** The parts of `url`, or null when it does not parse. */
+export function partsOf(url: string): URL | null {
     try {
-        return new URL(url).origin;
+        return new URL(url);
     } catch {
-        return "its URL";
+        return null;
     }
 }
 
-/** Why a fetch failed. Node names the cause, a browser gives only its own text. */
-function reasonOf(error: unknown): string {
+/** The scheme, host and port of `url`: its path or user info may hold a secret. */
+const originOf = (url: string): string => partsOf(url)?.origin ?? "its URL";
+
+/**
+ * Why a fetch of `url` failed. Node names the cause, a browser gives
+ * only its own text. Where that repeats the URL, the origin stands for
+ * it.
+ */
+function reasonOf(error: unknown, url: string): string {
     const { message, cause } = (error ?? {}) as { message?: unknown; cause?: { code?: unknown; message?: unknown } };
-    return bounded(String(cause?.code ?? cause?.message ?? message ?? "no reason given"), MESSAGE_LIMIT);
+    let text = String(cause?.code ?? cause?.message ?? message ?? "no reason given");
+    for (const form of [url, partsOf(url)?.href ?? url]) text = text.split(form).join(originOf(url));
+    return bounded(text, MESSAGE_LIMIT);
 }
 
 /** Waits `ms`. Rejects at once when `signal` aborts. */
