@@ -8,7 +8,7 @@ import { sha3 } from "../derive.js";
 import { bounded, show } from "../format.js";
 import { encodeInput, merkleRoot } from "../input.js";
 import type { CanonicalInput } from "../input.js";
-import { GatewayVerificationError, NotFoundError, StaleAnswerError } from "./errors.js";
+import { GatewayVerificationError, NotFoundError, StaleAnswerError, UnknownDomainError } from "./errors.js";
 import { encodeTag } from "./tag.js";
 import { DECIMAL } from "./wire.js";
 import type { GatewayClient } from "./client.js";
@@ -193,8 +193,9 @@ export interface Expected {
 /**
  * Fixes what the answer must be before the request. With a Settlement
  * source, `latest` and a left-out tag become Settlement's newest batch.
- * A domain without a batch throws `NotFoundError`, as the gateway would
- * answer: nothing was asked of the gateway, so no check of it failed.
+ * A domain without a batch throws `NotFoundError` and one Settlement
+ * does not know `UnknownDomainError`, with the gateway's codes for the
+ * two: nothing was asked of the gateway, so no check of it failed.
  */
 export async function expectBatch(
     method: string,
@@ -209,6 +210,10 @@ export async function expectBatch(
     const nextBatchId = await roots.source.nextBatchId(domainId, height);
     if (normal === undefined || normal === "latest") {
         if (nextBatchId === 0n) {
+            // A domain nobody registered has no batch either.
+            if ((await roots.source.runtimeKind(domainId, height)) === null) {
+                throw new UnknownDomainError(`Settlement holds no record for domain ${show(domainId)}`, -32001, method);
+            }
             throw new NotFoundError(`Settlement holds no batch for domain ${show(domainId)} yet`, -32004, method);
         }
         return { domainId, tag: normal, wire: (nextBatchId - 1n).toString(), height, nextBatchId };
