@@ -151,7 +151,9 @@ export class BatchRootCache {
      * Settlement's entry at height, with finality derived at that
      * height as go-zenon does. An entry finalized at a read height is
      * kept, as `finalizeAtHeight` never changes, and returned for
-     * every later read; any other is read again.
+     * every read from that height on. Any other is read again, and one
+     * that finds the batch not final or not there drops the kept entry:
+     * a chain rollback can replace the batch.
      */
     async find(domainId: number, batchId: bigint, height: number): Promise<FoundEntry | null> {
         const key = `${domainId}:${batchId}`;
@@ -160,7 +162,10 @@ export class BatchRootCache {
             return { ...cached, isFinalized: true };
         }
         const entry = await this.source.batch(domainId, batchId, height);
-        if (entry === null) return null;
+        if (entry === null) {
+            this.entries.delete(key);
+            return null;
+        }
         if (typeof entry.finalizeAtHeight !== "bigint") {
             throw new TypeError("Settlement's batch entry has no finalizeAtHeight");
         }

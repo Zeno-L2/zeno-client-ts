@@ -618,6 +618,23 @@ describe("BatchRootCache", () => {
         expect(reads).to.equal(3);
     });
 
+    it("drops a kept entry when a later read finds no batch", async () => {
+        // A chain rollback to below the batch's submission, then another batch under its id.
+        const held = [h(1), null, h(2)];
+        let reads = 0;
+        const source = {
+            batch: async () => {
+                const daHash = held[reads++];
+                return daHash && ({ finalizeAtHeight: 10n, daHash } as unknown as SettlementBatchEntry);
+            },
+        } as unknown as SettlementSource;
+        const cache = new BatchRootCache(source);
+        expect((await cache.find(1, 0n, 10))?.daHash.toString()).to.equal(h(1).toString());
+        expect(await cache.find(1, 0n, 4)).to.equal(null);
+        expect((await cache.find(1, 0n, 10))?.daHash.toString()).to.equal(h(2).toString());
+        expect(reads).to.equal(3);
+    });
+
     it("returns null for a batch Settlement does not hold and reads it again", async () => {
         let calls = 0;
         const source = { batch: async () => { calls++; return null; } } as unknown as SettlementSource;
