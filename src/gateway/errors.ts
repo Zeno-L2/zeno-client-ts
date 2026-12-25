@@ -1,6 +1,9 @@
 import { MESSAGE_LIMIT, bounded, show } from "../format.js";
 
-/** An error answered by the gateway, with its JSON-RPC code. */
+/**
+ * An error answered by the gateway, with its JSON-RPC code, or by the
+ * client itself with the same code when Settlement already shows it.
+ */
 export class GatewayError extends Error {
     constructor(
         message: string,
@@ -13,10 +16,18 @@ export class GatewayError extends Error {
     }
 }
 
+/**
+ * The gateway does not serve the domain. The client throws it itself for
+ * `latest` when Settlement holds no record of the domain.
+ */
 export class UnknownDomainError extends GatewayError {}
 /** The tag is not served: `pending` from a remote gateway, or state older than `finalized`. */
 export class TagUnavailableError extends GatewayError {}
 export class DomainInconsistentError extends GatewayError {}
+/**
+ * An unknown id, or a tag no batch has reached. The client throws it
+ * itself for `latest` while Settlement holds no batch for the domain.
+ */
 export class NotFoundError extends GatewayError {}
 export class UnknownViewError extends GatewayError {}
 export class SimulationUnavailableError extends GatewayError {}

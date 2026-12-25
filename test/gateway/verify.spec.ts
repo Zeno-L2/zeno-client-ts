@@ -15,6 +15,7 @@ import {
     GatewayClient,
     GatewayVerificationError,
     StaleAnswerError,
+    UnknownDomainError,
     NotFoundError,
     OutboxKind,
     InputKind,
@@ -1682,10 +1683,25 @@ describe("an answer bound to the request", () => {
                     expect(r.replay.requests.at(-1)?.params.at(-1)).to.equal(LATEST.toString());
                 }));
 
-            it("fails before any request when Settlement holds no batch for latest", () =>
+            it("throws NotFoundError before any request while Settlement holds no batch for latest", () =>
                 run([], book({}, { nextBatchId: 0n }), async (client, r) => {
-                    await failure(invoke(kind, client, 1), "batch binding");
+                    for (const tag of [undefined, "latest"] as const) {
+                        const error: unknown = await invoke(kind, client, 1, tag).catch((e: unknown) => e);
+                        expect(error).to.be.instanceOf(NotFoundError);
+                        expect(error).to.include({ code: -32004, message: "Settlement holds no batch for domain 1 yet" });
+                    }
                     expect(r.replay.requests).to.have.length(0);
+                }));
+
+            it("throws UnknownDomainError before any request for latest of a domain Settlement does not know", () =>
+                run([], book({}, { nextBatchId: 0n, runtimeKind: null }), async (client, r) => {
+                    for (const tag of [undefined, "latest"] as const) {
+                        const error: unknown = await invoke(kind, client, 99, tag).catch((e: unknown) => e);
+                        expect(error).to.be.instanceOf(UnknownDomainError);
+                        expect(error).to.include({ code: -32001, message: "Settlement holds no record for domain 99" });
+                    }
+                    expect(r.replay.requests).to.have.length(0);
+                    expect(r.source.reads).to.include("runtimeKind 99 @1");
                 }));
 
             it("throws StaleAnswerError when the client is ahead on finalized", () =>
