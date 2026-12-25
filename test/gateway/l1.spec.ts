@@ -589,6 +589,52 @@ describe("BatchRootCache", () => {
         expect(reads).to.equal(2);
     });
 
+    it("reads an entry again when it was not final at the height it was read", async () => {
+        // The batch is replaced before it is final, as a chain rollback can do.
+        const held = [h(1), h(2)];
+        let reads = 0;
+        const source = {
+            batch: async () => ({ finalizeAtHeight: 10n, daHash: held[Math.min(reads++, 1)] }) as unknown as SettlementBatchEntry,
+        } as unknown as SettlementSource;
+        const cache = new BatchRootCache(source);
+        const early = await cache.find(1, 0n, 5);
+        expect([early?.daHash.toString(), early?.isFinalized]).to.deep.equal([h(1).toString(), false]);
+        const final = await cache.find(1, 0n, 10);
+        expect([final?.daHash.toString(), final?.isFinalized]).to.deep.equal([h(2).toString(), true]);
+        await cache.find(1, 0n, 11);
+        expect(reads).to.equal(2);
+    });
+
+    it("drops a kept entry when a later read finds the batch not final", async () => {
+        const held = [h(1), h(2)];
+        let reads = 0;
+        const source = {
+            batch: async () => ({ finalizeAtHeight: 10n, daHash: held[Math.min(reads++, 1)] }) as unknown as SettlementBatchEntry,
+        } as unknown as SettlementSource;
+        const cache = new BatchRootCache(source);
+        expect((await cache.find(1, 0n, 10))?.daHash.toString()).to.equal(h(1).toString());
+        expect((await cache.find(1, 0n, 9))?.isFinalized).to.equal(false);
+        expect((await cache.find(1, 0n, 10))?.daHash.toString()).to.equal(h(2).toString());
+        expect(reads).to.equal(3);
+    });
+
+    it("drops a kept entry when a later read finds no batch", async () => {
+        // A chain rollback to below the batch's submission, then another batch under its id.
+        const held = [h(1), null, h(2)];
+        let reads = 0;
+        const source = {
+            batch: async () => {
+                const daHash = held[reads++];
+                return daHash && ({ finalizeAtHeight: 10n, daHash } as unknown as SettlementBatchEntry);
+            },
+        } as unknown as SettlementSource;
+        const cache = new BatchRootCache(source);
+        expect((await cache.find(1, 0n, 10))?.daHash.toString()).to.equal(h(1).toString());
+        expect(await cache.find(1, 0n, 4)).to.equal(null);
+        expect((await cache.find(1, 0n, 10))?.daHash.toString()).to.equal(h(2).toString());
+        expect(reads).to.equal(3);
+    });
+
     it("returns null for a batch Settlement does not hold and reads it again", async () => {
         let calls = 0;
         const source = { batch: async () => { calls++; return null; } } as unknown as SettlementSource;
