@@ -14,6 +14,7 @@ import {
     TagUnavailableError,
     UnknownDomainError,
     UnknownViewError,
+    UnsupportedProfileError,
     ZenoCodecError,
     encodeTag,
     registerInterfaceEncoder,
@@ -74,6 +75,24 @@ describe("GatewayClient", () => {
             expect(wire(info)).to.deep.equal(result("chainInfo"));
             expect(info.profiles[0].name).to.equal("contracts/1");
             expect(info.views.map((v) => v.name)).to.include.members(["contract", "storage", "contractsByDeployer", "module"]);
+        });
+
+        it("reads the description again until the gateway has read the domain's record", async () => {
+            // What the gateway answers before its first poll reads the record.
+            const early = { ...result("chainInfo"), runtimeKind: null, stfSpecHash: null, chain_id: null, status: "SYNCING", profiles: [], views: [] };
+            const answers = [early, early, result("chainInfo")];
+            let sent = 0;
+            const rpc = { sendRequest: async () => answers[sent++], stop: () => undefined } as unknown as Client;
+            const gateway = new GatewayClient(rpc);
+            for (let i = 1; i <= 2; i++) {
+                const error = await gateway.contracts(1).then(() => null, (e: unknown) => e);
+                expect(error).to.be.instanceOf(UnsupportedProfileError);
+                expect(sent).to.equal(i);
+            }
+            expect((await gateway.contracts(1)).features.storageQuota).to.equal(true);
+            await gateway.contracts(1);
+            expect((await gateway.info(1)).unverified.runtimeKind).to.equal("WASM");
+            expect(sent).to.equal(3);
         });
 
         it("getHead returns the three heads and the status", async () => {

@@ -177,14 +177,17 @@ export class GatewayClient {
      * The domain's description as the gateway first sent it, read once
      * per domain. The cache keeps `status` and `inconsistentAt` from
      * that first answer: read them from `getHead` or a fresh
-     * `chainInfo`.
+     * `chainInfo`. An answer without a `runtimeKind` is not kept: until
+     * the gateway has read the domain's record, it names no profiles
+     * and no views either.
      */
     info(domainId: number): Promise<Unverified<ChainInfo>> {
         let cached = this.infos.get(domainId);
         if (!cached) {
             cached = this.chainInfo(domainId);
             this.infos.set(domainId, cached);
-            cached.catch(() => this.infos.delete(domainId));
+            const drop = () => this.infos.delete(domainId);
+            cached.then(({ unverified }) => unverified.runtimeKind === null && drop(), drop);
         }
         return cached;
     }
